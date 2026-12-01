@@ -1,0 +1,131 @@
+# pure-intentions
+
+A small todo app built to try out [@b-jones-rfd/func-help](https://www.npmjs.com/package/@b-jones-rfd/func-help) in a real request/response setting. It uses Node, [Hono](https://hono.dev), [htmx](https://htmx.org) and the built-in `node:sqlite` module.
+
+> **Experimental example only.** This package exists for experimentation and reference. It is not maintained as a product, and **contributions and issues are not accepted**.
+
+## Running it
+
+Requires **Node.js 22.13 or later** (for `node:sqlite`).
+
+```sh
+pnpm install
+pnpm dev          # tsx watch, http://localhost:3000
+```
+
+Or build and run the compiled output:
+
+```sh
+pnpm build
+pnpm start
+```
+
+Todos are stored in `./todos.db`. Set `TODO_DB` to use another file, or `:memory:` for a throwaway database.
+
+## Layout
+
+Imports point inward only: `domain ← app ← data / web ← index.ts`.
+
+```
+src/
+  domain/   todo.ts, errors.ts, parse.ts      pure types and parsing, no I/O
+  app/      ports.ts, todos.ts, execute.ts    use cases and the one place effects run
+  data/     schema.ts, repo.ts                SQLite adapter implementing Repo
+  web/      app.ts, http.ts, routes/, views/  Hono routes and htmx fragments
+  index.ts                                    composition root: db → repo → execute → app → serve
+```
+
+`index.ts` is the only module with side effects at import time. Everything else can be imported and tested on its own, for example with `new DatabaseSync(':memory:')` and Hono's `app.request()`.
+
+## How func-help is used
+
+The app follows *functional core, imperative shell*. Each func-help type does one job:
+
+| Type | Job in this app | Where |
+| --- | --- | --- |
+| `Either<AppError, A>` | Carries a success or a typed failure as a value, never a throw | `domain/parse.ts`, `app/todos.ts`, routes |
+| `IO<A>` | Describes a SQLite query without running it | `data/repo.ts` |
+| `Reader<Env, A>` | Injects the repo into use cases | `app/todos.ts` |
+| `Except<A>` | Catches a thrown database error at the edge | `app/execute.ts` |
+
+### `Either`: errors as data
+
+All failures share one union, `AppError` (`validation`, `notFound`, `db`), in `domain/errors.ts`. Every operation that can fail returns `Either<AppError, A>`, so routes never need `try`/`catch`.
+
+- **Parsing with `Either.do`.** `parseTitle` is a generator. Each `yield*` runs a check, and the first `Left` stops the block and becomes the result:
+
+  ```ts
+  Either.do(function* () {
+    yield* check(typeof raw === "string", validation("title", "Title is required"));
+    const title = (raw as string).trim();
+    yield* check(title.length > 0, validation("title", "Title is required"));
+    yield* check(title.length <= 120, validation("title", "Keep it under 120 characters"));
+    return title;
+  });
+  ```
+
+  `check` builds the values with `Either.right` and `Either.left`. Note the order of the type arguments: `Either.right<R, L>` takes the right type first, and `Either.left<L, R>` takes the left type first.
+
+- **Missing rows with `Either.fromNullable`.** The repo's toggle and delete return `Todo | undefined`. The use cases turn `undefined` into `notFound(id)`:
+
+  ```ts
+  repo.toggle(id).map((t) => Either.fromNullable(t, () => notFound(id)))
+  ```
+
+- **Combining steps with `bind`, `mapLeft` and `fold`.** Each route parses, runs a use case, logs database errors, then folds both cases into one HTTP response:
+
+  ```ts
+  parseTitle(body.title)
+    .bind((title) => execute(addTodo(title)))
+    .mapLeft(logIfDb)
+    .fold(
+      (err) => c.html(errorView(err), statusFor(err)),
+      (todo) => c.html(todoItem(todo)),
+    );
+  ```
+
+  The toggle and delete routes use `Either.do` instead, so the parsed id and the use case read as two sequential lines.
+
+### `IO`: queries as values
+
+`node:sqlite`'s `DatabaseSync` is synchronous, so each repo method returns an `IO` (not `AsyncIO`) built with `IO.from`. Nothing touches the database until `run()` is called:
+
+```ts
+list: () => IO.from(() => stmts.list.all().map((r) => toTodo(r as Row)))
+```
+
+Use cases add to that description with `IO.map`, wrapping the result in an `Either`. The type of a use case is still a lazy value: `IO<Either<AppError, A>>`.
+
+### `Reader`: dependency injection
+
+Use cases need a `Repo` but must not build one. Each is a `Reader<Env, …>` built with `Reader.asks`, which reads the repo out of an environment that is supplied later:
+
+```ts
+type UseCase<A> = Reader<Env, IO<Either<AppError, A>>>;
+
+const listTodos: UseCase<Todo[]> = Reader.asks(({ repo }: Env) =>
+  repo.list().map((todos) => Either.right<Todo[], AppError>(todos)),
+);
+```
+
+`Repo` is an interface in `app/ports.ts`, so a test can pass in a fake repo instead of SQLite.
+
+### `Except` and `execute`: where effects run
+
+`makeExecute(env)` in `app/execute.ts` returns the one function that runs anything. It supplies the environment, runs the IO, and turns a thrown database error into an `AppError`:
+
+```ts
+useCase
+  .run(env)           // IO<Either<AppError, A>>
+  .attempt()          // IO<Except<Either<AppError, A>>>
+  .run()              // Except<Either<AppError, A>>
+  .toEither()         // Either<Error, Either<AppError, A>>
+  .mapLeft(dbError)   // Either<AppError, Either<AppError, A>>
+  .bind((inner) => inner); // Either<AppError, A>
+```
+
+`IO.attempt()` catches anything the query throws, such as a constraint violation, as a failed `Except`. `toEither().mapLeft(dbError)` converts it into the app's error type, and `bind` flattens the two layers of `Either`. Routes receive `execute` as an argument and only ever see `Either<AppError, A>`.
+
+## License
+
+MIT
