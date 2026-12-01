@@ -1,7 +1,12 @@
 {
   "name": "@b-jones-rfd/pure-intentions",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/B-Jones-RFD/pure-intentions.git"
+  },
+  "homepage": "https://github.com/B-Jones-RFD/pure-intentions#readme",
   "type": "module",
   "engines": {
     "node": ">=22.13"

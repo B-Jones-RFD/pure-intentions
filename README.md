@@ -39,14 +39,14 @@ src/
 
 ## How func-help is used
 
-The app follows *functional core, imperative shell*. Each func-help type does one job:
+The app follows _functional core, imperative shell_. Each func-help type does one job:
 
-| Type | Job in this app | Where |
-| --- | --- | --- |
+| Type                  | Job in this app                                                | Where                                     |
+| --------------------- | -------------------------------------------------------------- | ----------------------------------------- |
 | `Either<AppError, A>` | Carries a success or a typed failure as a value, never a throw | `domain/parse.ts`, `app/todos.ts`, routes |
-| `IO<A>` | Describes a SQLite query without running it | `data/repo.ts` |
-| `Reader<Env, A>` | Injects the repo into use cases | `app/todos.ts` |
-| `Except<A>` | Catches a thrown database error at the edge | `app/execute.ts` |
+| `IO<A>`               | Describes a SQLite query without running it                    | `data/repo.ts`                            |
+| `Reader<Env, A>`      | Injects the repo into use cases                                | `app/todos.ts`                            |
+| `Except<A>`           | Catches a thrown database error at the edge                    | `app/execute.ts`                          |
 
 ### `Either`: errors as data
 
@@ -56,10 +56,16 @@ All failures share one union, `AppError` (`validation`, `notFound`, `db`), in `d
 
   ```ts
   Either.do(function* () {
-    yield* check(typeof raw === "string", validation("title", "Title is required"));
+    yield* check(
+      typeof raw === "string",
+      validation("title", "Title is required"),
+    );
     const title = (raw as string).trim();
     yield* check(title.length > 0, validation("title", "Title is required"));
-    yield* check(title.length <= 120, validation("title", "Keep it under 120 characters"));
+    yield* check(
+      title.length <= 120,
+      validation("title", "Keep it under 120 characters"),
+    );
     return title;
   });
   ```
@@ -69,7 +75,7 @@ All failures share one union, `AppError` (`validation`, `notFound`, `db`), in `d
 - **Missing rows with `Either.fromNullable`.** The repo's toggle and delete return `Todo | undefined`. The use cases turn `undefined` into `notFound(id)`:
 
   ```ts
-  repo.toggle(id).map((t) => Either.fromNullable(t, () => notFound(id)))
+  repo.toggle(id).map((t) => Either.fromNullable(t, () => notFound(id)));
   ```
 
 - **Combining steps with `bind`, `mapLeft` and `fold`.** Each route parses, runs a use case, logs database errors, then folds both cases into one HTTP response:
@@ -91,7 +97,7 @@ All failures share one union, `AppError` (`validation`, `notFound`, `db`), in `d
 `node:sqlite`'s `DatabaseSync` is synchronous, so each repo method returns an `IO` (not `AsyncIO`) built with `IO.from`. Nothing touches the database until `run()` is called:
 
 ```ts
-list: () => IO.from(() => stmts.list.all().map((r) => toTodo(r as Row)))
+list: () => IO.from(() => stmts.list.all().map((r) => toTodo(r as Row)));
 ```
 
 Use cases add to that description with `IO.map`, wrapping the result in an `Either`. The type of a use case is still a lazy value: `IO<Either<AppError, A>>`.
@@ -116,11 +122,11 @@ const listTodos: UseCase<Todo[]> = Reader.asks(({ repo }: Env) =>
 
 ```ts
 useCase
-  .run(env)           // IO<Either<AppError, A>>
-  .attempt()          // IO<Except<Either<AppError, A>>>
-  .run()              // Except<Either<AppError, A>>
-  .toEither()         // Either<Error, Either<AppError, A>>
-  .mapLeft(dbError)   // Either<AppError, Either<AppError, A>>
+  .run(env) // IO<Either<AppError, A>>
+  .attempt() // IO<Except<Either<AppError, A>>>
+  .run() // Except<Either<AppError, A>>
+  .toEither() // Either<Error, Either<AppError, A>>
+  .mapLeft(dbError) // Either<AppError, Either<AppError, A>>
   .bind((inner) => inner); // Either<AppError, A>
 ```
 
