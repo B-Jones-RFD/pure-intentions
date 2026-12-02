@@ -20,10 +20,13 @@ export const parseTitle = (raw: unknown): Either<AppError, string> =>
     return title;
   });
 
+/** Plain decimal digits, no sign, no leading zero: rejects "0x10", "1e3", " 5", "+5", "5.0", "007". */
+const POSITIVE_INT = /^[1-9][0-9]*$/;
+
 export const parseId = (raw: string): Either<AppError, number> => {
   const n = Number(raw);
   return check(
-    Number.isInteger(n) && n > 0,
+    POSITIVE_INT.test(raw) && Number.isSafeInteger(n),
     validation("id", `Bad id: ${raw}`),
   ).map(() => n);
 };
