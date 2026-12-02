@@ -148,7 +148,7 @@ describe("the JSON store", () => {
     const path = jsonFile();
     const execute = executeOn(makeJsonRepo(path));
     expect(expectRight(await execute(listTodos(defaultView)))).toEqual([]);
-    await execute(addTodo(makePatch("First")));
+    await execute.recorded(addTodo(makePatch("First")));
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
       nextId: 2,
       todos: [{ id: 1, title: "First", done: false, due: null, priority: "normal" }],
@@ -157,23 +157,23 @@ describe("the JSON store", () => {
 
   it("leaves no temp file behind", async () => {
     const path = jsonFile();
-    await executeOn(makeJsonRepo(path))(addTodo(makePatch("x")));
+    await executeOn(makeJsonRepo(path)).recorded(addTodo(makePatch("x")));
     expect(readdirSync(join(path, ".."))).toEqual(["todos.json"]);
   });
 
   it("doesn't reuse a removed todo's id", async () => {
     const execute = executeOn(makeJsonRepo(jsonFile()));
-    await execute(addTodo(makePatch("a")));
-    await execute(addTodo(makePatch("b")));
-    await execute(toggleTodo(2));
-    await execute(clearCompleted);
-    expect(expectRight(await execute(addTodo(makePatch("c")))).id).toBe(3);
+    await execute.recorded(addTodo(makePatch("a")));
+    await execute.recorded(addTodo(makePatch("b")));
+    await execute.recorded(toggleTodo(2));
+    await execute.recorded(clearCompleted);
+    expect(expectRight(await execute.recorded(addTodo(makePatch("c")))).id).toBe(3);
   });
 
   describe("keeps both of two quick writes (AC-5)", () => {
     it("two adds at once", async () => {
       const execute = executeOn(makeJsonRepo(jsonFile()));
-      await Promise.all([execute(addTodo(makePatch("a"))), execute(addTodo(makePatch("b")))]);
+      await Promise.all([execute.recorded(addTodo(makePatch("a"))), execute.recorded(addTodo(makePatch("b")))]);
       const titles = expectRight(await execute(listTodos(defaultView))).map((t) => t.title);
       expect(titles.sort()).toEqual(["a", "b"]);
     });
@@ -181,7 +181,7 @@ describe("the JSON store", () => {
     it("twenty adds at once, each with its own id", async () => {
       const execute = executeOn(makeJsonRepo(jsonFile()));
       const added = await Promise.all(
-        Array.from({ length: 20 }, (_, i) => execute(addTodo(makePatch(`t${i}`)))),
+        Array.from({ length: 20 }, (_, i) => execute.recorded(addTodo(makePatch(`t${i}`)))),
       );
       const ids = added.map((r) => expectRight(r).id);
       expect(new Set(ids).size).toBe(20);
@@ -190,11 +190,11 @@ describe("the JSON store", () => {
 
     it("a bulk action and an add at once", async () => {
       const execute = executeOn(makeJsonRepo(jsonFile()));
-      await execute(addTodo(makePatch("a")));
-      await execute(addTodo(makePatch("b")));
+      await execute.recorded(addTodo(makePatch("a")));
+      await execute.recorded(addTodo(makePatch("b")));
       const [completed, added] = await Promise.all([
-        execute(completeAll),
-        execute(addTodo(makePatch("c"))),
+        execute.recorded(completeAll),
+        execute.recorded(addTodo(makePatch("c"))),
       ]);
       expect(expectRight(completed).map((t) => t.title)).toEqual(["a", "b"]);
       expect(expectRight(added).title).toBe("c");
@@ -219,15 +219,15 @@ describe("the JSON store", () => {
     it("for JSON that isn't a todo store", async () => {
       const path = jsonFile();
       writeFileSync(path, "[]");
-      const err = expectLeft(await executeOn(makeJsonRepo(path))(addTodo(makePatch("x"))));
+      const err = expectLeft(await executeOn(makeJsonRepo(path)).recorded(addTodo(makePatch("x"))));
       expect(err.kind).toBe("db");
       if (err.kind === "db") expect(err.error.message).toBe(`${path} is not a todo store`);
     });
 
     it("for a write that fails, and the next write still runs", async () => {
       const execute = executeOn(makeJsonRepo(join(jsonFile(), "..", "missing", "todos.json")));
-      expect(expectLeft(await execute(addTodo(makePatch("x")))).kind).toBe("db");
-      expect(expectLeft(await execute(addTodo(makePatch("y")))).kind).toBe("db"); // not stuck
+      expect(expectLeft(await execute.recorded(addTodo(makePatch("x")))).kind).toBe("db");
+      expect(expectLeft(await execute.recorded(addTodo(makePatch("y")))).kind).toBe("db"); // not stuck
     });
   });
 
@@ -235,7 +235,7 @@ describe("the JSON store", () => {
     const path = jsonFile();
     const repo = makeJsonRepo(path);
     const execute = executeOn(repo);
-    await execute(addTodo(makePatch("kept")));
+    await execute.recorded(addTodo(makePatch("kept")));
     const before = readFileSync(path, "utf8");
 
     const failing = repo.transaction(
@@ -246,7 +246,7 @@ describe("the JSON store", () => {
     await expect(failing.run()).rejects.toThrow("boom");
     expect(readFileSync(path, "utf8")).toBe(before);
 
-    expect(expectRight(await execute(completeAll)).map((t) => t.title)).toEqual(["kept"]);
+    expect(expectRight(await execute.recorded(completeAll)).map((t) => t.title)).toEqual(["kept"]);
   });
 });
 
@@ -257,10 +257,10 @@ describe("the SQLite store", () => {
     const execute = executeOn(makeSqliteRepo(db));
 
     const results = await Promise.all([
-      execute(completeAll),
-      execute(addTodo(makePatch("b"))),
-      execute(clearCompleted),
-      execute(addTodo(makePatch("c"))),
+      execute.recorded(completeAll),
+      execute.recorded(addTodo(makePatch("b"))),
+      execute.recorded(clearCompleted),
+      execute.recorded(addTodo(makePatch("c"))),
     ]);
     expect(results.map((r) => r.isRight())).toEqual([true, true, true, true]);
     // Run in the order they were started: a done and cleared, then b and c added.

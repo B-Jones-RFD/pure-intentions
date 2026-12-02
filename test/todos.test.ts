@@ -67,7 +67,7 @@ describe.each(stores)("on the %s store", (_, makeStore) => {
     it("returns the new todo, not done, and it appears in the list", async () => {
       const { repo, list } = setup();
       const patch = makePatch("Write tests", { due: "2026-12-31", priority: "high" });
-      const todo = expectRight(await addTodo(patch).run(testEnv(repo)).run());
+      const todo = expectRight(await addTodo(patch).run(testEnv(repo)).run()).value;
       expect(todo).toEqual({ id: 3, done: false, ...patch });
       expect(await list()).toContainEqual(todo);
     });
@@ -85,7 +85,7 @@ describe.each(stores)("on the %s store", (_, makeStore) => {
     it("replaces title, due and priority and keeps done (AC-2)", async () => {
       const { repo, list } = setup();
       const patch = makePatch("Walk the dog", { due: "2026-12-05", priority: "low" });
-      const edited = expectRight(await editTodo(2, patch).run(testEnv(repo)).run());
+      const edited = expectRight(await editTodo(2, patch).run(testEnv(repo)).run()).value;
       expect(edited).toEqual({ id: 2, done: true, ...patch });
       expect((await list()).find((t) => t.id === 2)).toEqual(edited);
     });
@@ -103,9 +103,9 @@ describe.each(stores)("on the %s store", (_, makeStore) => {
   describe("toggleTodo", () => {
     it("flips done, and toggling twice flips it back", async () => {
       const { repo, list } = setup();
-      expect(expectRight(await toggleTodo(1).run(testEnv(repo)).run()).done).toBe(true);
+      expect(expectRight(await toggleTodo(1).run(testEnv(repo)).run()).value.done).toBe(true);
       expect((await list()).find((t) => t.id === 1)?.done).toBe(true);
-      expect(expectRight(await toggleTodo(1).run(testEnv(repo)).run()).done).toBe(false);
+      expect(expectRight(await toggleTodo(1).run(testEnv(repo)).run()).value.done).toBe(false);
     });
 
     it("gives Left notFound for a missing id", async () => {
@@ -121,7 +121,7 @@ describe.each(stores)("on the %s store", (_, makeStore) => {
   describe("removeTodo", () => {
     it("returns the removed todo and drops it from the list", async () => {
       const { repo, list } = setup();
-      expect(expectRight(await removeTodo(2).run(testEnv(repo)).run())).toEqual(seed[1]);
+      expect(expectRight(await removeTodo(2).run(testEnv(repo)).run()).value).toEqual(seed[1]);
       expect(await list()).toEqual([seed[0]]);
     });
 

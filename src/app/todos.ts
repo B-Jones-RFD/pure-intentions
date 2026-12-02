@@ -1,10 +1,22 @@
-/** Use cases: Reader<Env, AsyncIO<Either<AppError, A>>>. The repo is injected; nothing runs until asked. */
+/**
+ * Use cases: Reader<Env, AsyncIO<Either<AppError, A>>>. The repo is injected; nothing runs until asked.
+ * Writes are Commands: their Right also carries the Change they made, which execute records
+ * for undo (see app/history.ts).
+ */
 import { AsyncIO, Either, Reader } from "@b-jones-rfd/func-help";
 import { type AppError, notFound } from "../domain/errors.js";
 import type { Stats } from "../domain/stats.js";
 import type { Todo, TodoPatch } from "../domain/todo.js";
 import { applyView, type ViewOptions } from "../domain/view.js";
-import type { Env, UseCase } from "./ports.js";
+import type { Change } from "../domain/history.js";
+import type { Command, Env, Recorded, UseCase } from "./ports.js";
+
+/** A write's value and its Change. */
+const recorded = <A>(value: A, change: Change): Recorded<A> => ({ value, change });
+
+/** The same, as a Right. */
+const recordedRight = <A>(value: A, change: Change) =>
+  Either.right<Recorded<A>, AppError>(recorded(value, change));
 
 /** The list, read under an environment that also carries the view for this request. */
 type ViewEnv = Env & { view: ViewOptions };
@@ -64,16 +76,15 @@ export const pageData = (
 /**
  * Runs `write`, then, only if it succeeded, reads the stats for the panel's out-of-band
  * refresh. The stats query has to wait for the write, so this is `bind`, not `concurrently`.
+ * The write's Change passes through untouched, so the result is still a Command.
  */
-export const withStats = <A>(write: UseCase<A>, today: string): UseCase<[A, Stats]> =>
+export const withStats = <A>(write: Command<A>, today: string): Command<[A, Stats]> =>
   Reader.asks((env: Env) =>
     write.run(env).bind((result) =>
       result.fold(
-        (e) => AsyncIO.of(Either.left<AppError, [A, Stats]>(e)),
-        (a) =>
-          env.repo
-            .stats(today)
-            .map((stats) => Either.right<[A, Stats], AppError>([a, stats])),
+        (e) => AsyncIO.of(Either.left<AppError, Recorded<[A, Stats]>>(e)),
+        ({ value, change }) =>
+          env.repo.stats(today).map((stats) => recordedRight<[A, Stats]>([value, stats], change)),
       ),
     ),
   );
@@ -85,39 +96,52 @@ export const withStats = <A>(write: UseCase<A>, today: string): UseCase<[A, Stat
  * on Right (the row was found) only.
  */
 
-export const addTodo = (patch: TodoPatch): UseCase<Todo> =>
+export const addTodo = (patch: TodoPatch): Command<Todo> =>
   Reader.asks(({ repo, log, requestId }: Env) =>
     repo
       .insert(patch)
       .tap((t) => log.info("todo.added", { requestId, id: t.id }))
-      .map((todo) => Either.right<Todo, AppError>(todo)),
+      .map((todo) => recordedRight(todo, { kind: "added", todo })),
   );
 
-/** Replaces title, due and priority; keeps `done`. */
-export const editTodo = (id: number, patch: TodoPatch): UseCase<Todo> =>
+/** The editable fields of `t`: what an edit changes, and what undoing one puts back. */
+const patchOf = ({ title, due, priority }: Todo): TodoPatch => ({ title, due, priority });
+
+/**
+ * Replaces title, due and priority; keeps `done`. Reads the row first, for the Change's
+ * `before`, so the read and the update run in one transaction: nothing lands between them.
+ */
+export const editTodo = (id: number, patch: TodoPatch): Command<Todo> =>
   Reader.asks(({ repo, log, requestId }: Env) =>
-    repo.update(id, patch).map((t) =>
-      Either.fromNullable<AppError, Todo>(t, () => notFound(id)).tap((found) =>
-        log.info("todo.edited", { requestId, id: found.id }),
+    repo
+      .transaction(
+        AsyncIO.do(function* () {
+          const before = yield* repo.get(id);
+          const after = before && (yield* repo.update(id, patch));
+          if (!before || !after) return Either.left<AppError, Recorded<Todo>>(notFound(id));
+          return recordedRight(after, { kind: "edited", id, before: patchOf(before), after: patchOf(after) });
+        }),
+      )
+      .map((result) =>
+        result.tap(({ value }) => log.info("todo.edited", { requestId, id: value.id })),
       ),
-    ),
   );
 
-export const toggleTodo = (id: number): UseCase<Todo> =>
+export const toggleTodo = (id: number): Command<Todo> =>
   Reader.asks(({ repo, log, requestId }: Env) =>
     repo.toggle(id).map((t) =>
-      Either.fromNullable<AppError, Todo>(t, () => notFound(id)).tap((found) =>
-        log.info("todo.toggled", { requestId, id: found.id }),
-      ),
+      Either.fromNullable<AppError, Todo>(t, () => notFound(id))
+        .tap((found) => log.info("todo.toggled", { requestId, id: found.id }))
+        .map((found) => recorded(found, { kind: "toggled", id })),
     ),
   );
 
-export const removeTodo = (id: number): UseCase<Todo> =>
+export const removeTodo = (id: number): Command<Todo> =>
   Reader.asks(({ repo, log, requestId }: Env) =>
     repo.remove(id).map((t) =>
-      Either.fromNullable<AppError, Todo>(t, () => notFound(id)).tap((found) =>
-        log.info("todo.removed", { requestId, id: found.id }),
-      ),
+      Either.fromNullable<AppError, Todo>(t, () => notFound(id))
+        .tap((found) => log.info("todo.removed", { requestId, id: found.id }))
+        .map((found) => recorded(found, { kind: "removed", todo: found })),
     ),
   );
 
@@ -137,10 +161,11 @@ export const removeTodo = (id: number): UseCase<Todo> =>
  * rollback path.
  *
  * completeAll is written as an AsyncIO.do block and clearCompleted with `bind`, to compare.
+ * Each records one `batch` Change, so one undo reverses the whole action.
  */
 
 /** Marks every active todo done. Right holds the todos it changed. */
-export const completeAll: UseCase<Todo[]> = Reader.asks(({ repo }: Env) =>
+export const completeAll: Command<Todo[]> = Reader.asks(({ repo }: Env) =>
   repo
     .transaction(
       AsyncIO.do(function* () {
@@ -154,11 +179,18 @@ export const completeAll: UseCase<Todo[]> = Reader.asks(({ repo }: Env) =>
         );
       }),
     )
-    .map((results) => Either.traverse(results, (r) => r)),
+    .map((results) =>
+      Either.traverse(results, (r) => r).map((changed) =>
+        recorded(changed, {
+          kind: "batch",
+          changes: changed.map((t): Change => ({ kind: "toggled", id: t.id })),
+        }),
+      ),
+    ),
 );
 
 /** Removes every done todo. Right holds how many it removed. */
-export const clearCompleted: UseCase<number> = Reader.asks(({ repo }: Env) =>
+export const clearCompleted: Command<number> = Reader.asks(({ repo }: Env) =>
   repo
     .transaction(
       repo
@@ -172,5 +204,12 @@ export const clearCompleted: UseCase<number> = Reader.asks(({ repo }: Env) =>
           ),
         ),
     )
-    .map((results) => Either.traverse(results, (r) => r).map((removed) => removed.length)),
+    .map((results) =>
+      Either.traverse(results, (r) => r).map((removed) =>
+        recorded(removed.length, {
+          kind: "batch",
+          changes: removed.map((todo): Change => ({ kind: "removed", todo })),
+        }),
+      ),
+    ),
 );

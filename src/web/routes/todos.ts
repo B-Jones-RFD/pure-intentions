@@ -3,11 +3,15 @@
  * promise, so a route awaits it, and chains a second step with `bindAsync` (http.ts).
  * GET / reads the view from its own query string; every other route reads the view the
  * browser is showing from HX-Current-URL, so a change keeps the current filter.
- * Every successful change also sends the stats panel out-of-band.
+ * Every successful change also sends the stats panel out-of-band. Writes run with
+ * `execute.recorded`, so each one can be undone.
  */
+import type { Either } from "@b-jones-rfd/func-help";
 import { type Context, Hono } from "hono";
 import { html } from "hono/html";
-import type { UseCase } from "../../app/ports.js";
+import { redoChange, type Travel, undoChange } from "../../app/history.js";
+import type { Command } from "../../app/ports.js";
+import type { AppError } from "../../domain/errors.js";
 import type { Todo } from "../../domain/todo.js";
 import {
   addTodo,
@@ -22,11 +26,13 @@ import {
   toggleTodo,
   withStats,
 } from "../../app/todos.js";
+import { available } from "../../domain/history.js";
 import { parseId, parsePatch } from "../../domain/parse.js";
 import type { AppEnv } from "../app.js";
 import { matches, parseView } from "../../domain/view.js";
 import { bindAsync, statusFor, viewFromCurrentUrl } from "../http.js";
 import { errorView } from "../views/errors.js";
+import { historyButtons } from "../views/history.js";
 import { page } from "../views/layout.js";
 import { listFragment, todoList } from "../views/list.js";
 import { statsPanel } from "../views/stats.js";
@@ -77,7 +83,18 @@ export const todoRoutes = (today: () => string) => {
     return (await execute(pageData(view, now))).fold(
       (err) => c.html(errorView(err), 500, vary),
       ({ todos, stats }) =>
-        c.html(page({ stats, visible: todos, view, today: now, requestId }), 200, vary),
+        c.html(
+          page({
+            stats,
+            visible: todos,
+            view,
+            today: now,
+            history: execute.history(available),
+            requestId,
+          }),
+          200,
+          vary,
+        ),
     );
   });
 
@@ -87,7 +104,7 @@ export const todoRoutes = (today: () => string) => {
     const body = await c.req.parseBody();
     const view = currentView(c);
     const now = today();
-    const added = await bindAsync(parsePatch(body), (patch) => execute(addTodo(patch)));
+    const added = await bindAsync(parsePatch(body), (patch) => execute.recorded(addTodo(patch)));
     return (await bindAsync(added, () => execute(pageData(view, now)))).fold(
       (err) =>
         c.html(errorView(err), statusFor(err), {
@@ -111,7 +128,7 @@ export const todoRoutes = (today: () => string) => {
     const { execute } = c.var;
     const view = currentView(c);
     const result = await bindAsync(parseId(c.req.param("id")), (id) =>
-      execute(withStats(toggleTodo(id), today())),
+      execute.recorded(withStats(toggleTodo(id), today())),
     );
     return result.fold(
       (err) => c.html(errorView(err), statusFor(err)),
@@ -151,7 +168,7 @@ export const todoRoutes = (today: () => string) => {
       async (id) =>
         (
           await bindAsync(parsePatch(body), (patch) =>
-            execute(withStats(editTodo(id, patch), today())),
+            execute.recorded(withStats(editTodo(id, patch), today())),
           )
         ).fold(
           (err) =>
@@ -168,7 +185,7 @@ export const todoRoutes = (today: () => string) => {
   routes.delete("/todos/:id", async (c) =>
     (
       await bindAsync(parseId(c.req.param("id")), (id) =>
-        c.var.execute(withStats(removeTodo(id), today())),
+        c.var.execute.recorded(withStats(removeTodo(id), today())),
       )
     ).fold(
       (err) => c.html(errorView(err), statusFor(err)),
@@ -184,29 +201,44 @@ export const todoRoutes = (today: () => string) => {
     ),
   );
 
+  /** Re-fetched by the history buttons on todos-changed, like the bulk buttons. */
+  routes.get("/toolbar/history", (c) =>
+    c.html(historyButtons(c.var.execute.history(available))),
+  );
+
   /**
-   * Bulk actions: run the transaction, then read the list back in the current view and
-   * re-render it into #todo-list, with the stats out-of-band. A failure goes to #form-error
-   * instead, so the list stays as it was.
+   * Bulk actions, undo and redo: run the change, then read the list back in the current view
+   * and re-render it into #todo-list, with the stats out-of-band. A failure goes to
+   * #form-error instead, so the list stays as it was.
    */
-  const bulk = (path: string, action: UseCase<unknown>) =>
+  const changeAll = (path: string, run: (c: Context<AppEnv>) => Promise<Either<AppError, unknown>>) =>
     routes.post(path, async (c) => {
-      const { execute } = c.var;
       const view = currentView(c);
       const now = today();
-      return (await bindAsync(await execute(action), () => execute(pageData(view, now)))).fold(
+      return (await bindAsync(await run(c), () => c.var.execute(pageData(view, now)))).fold(
         (err) =>
           c.html(errorView(err), statusFor(err), {
             "HX-Retarget": "#form-error",
             "HX-Reswap": "innerHTML",
           }),
         ({ todos, stats }) =>
-          c.html(html`${todoList(todos, view, now)}${statsPanel(stats, true)}`, 200, changed),
+          c.html(
+            html`${todoList(todos, view, now)}${clearFormError}${statsPanel(stats, true)}`,
+            200,
+            changed,
+          ),
       );
     });
 
+  const bulk = (path: string, action: Command<unknown>) =>
+    changeAll(path, (c) => c.var.execute.recorded(action));
+  const travel = (path: string, step: Travel) =>
+    changeAll(path, (c) => c.var.execute.travel(step));
+
   bulk("/todos/complete-all", completeAll);
   bulk("/todos/clear-completed", clearCompleted);
+  travel("/undo", undoChange);
+  travel("/redo", redoChange);
 
   return routes;
 };

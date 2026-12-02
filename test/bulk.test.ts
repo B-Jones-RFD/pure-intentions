@@ -45,7 +45,7 @@ describe.each(stores)("on the %s store", (_, makeStore) => {
   describe("completeAll", () => {
     it("marks every active todo done and returns the ones it changed", async () => {
       const { execute, list } = setup();
-      const changed = expectRight(await execute(completeAll));
+      const changed = expectRight(await execute.recorded(completeAll));
       expect(changed.map((t) => t.id)).toEqual([1, 3, 5]);
       expect(changed.every((t) => t.done)).toBe(true);
       expect((await list()).every((t) => t.done)).toBe(true);
@@ -54,27 +54,27 @@ describe.each(stores)("on the %s store", (_, makeStore) => {
     it("gives Right([]) and changes nothing when every todo is already done", async () => {
       const allDone = seed.map((t) => ({ ...t, done: true }));
       const { execute, list } = setup(allDone);
-      expect(expectRight(await execute(completeAll))).toEqual([]);
+      expect(expectRight(await execute.recorded(completeAll))).toEqual([]);
       expect(await list()).toEqual(allDone);
     });
 
     it("gives Right([]) for an empty repo", async () => {
       const { execute } = setup([]);
-      expect(expectRight(await execute(completeAll))).toEqual([]);
+      expect(expectRight(await execute.recorded(completeAll))).toEqual([]);
     });
   });
 
   describe("clearCompleted", () => {
     it("removes every done todo and returns the count", async () => {
       const { execute, list } = setup();
-      expect(expectRight(await execute(clearCompleted))).toBe(2);
+      expect(expectRight(await execute.recorded(clearCompleted))).toBe(2);
       expect(await list()).toEqual(seed.filter((t) => !t.done));
     });
 
     it("gives Right(0) and changes nothing when no todo is done", async () => {
       const active = seed.filter((t) => !t.done);
       const { execute, list } = setup(active);
-      expect(expectRight(await execute(clearCompleted))).toBe(0);
+      expect(expectRight(await execute.recorded(clearCompleted))).toBe(0);
       expect(await list()).toEqual(active);
     });
   });
@@ -91,7 +91,7 @@ describe("on the fake store", () => {
     const boom = new Error("row 3");
     fake.failOn(4, boom); // effect 1 is the list; rows 1 and 2 succeed, row 3 throws
 
-    expect(expectLeft(await execute(completeAll))).toEqual({ kind: "db", error: boom });
+    expect(expectLeft(await execute.recorded(completeAll))).toEqual({ kind: "db", error: boom });
     expect(fake.rollbacks).toBe(1);
     expect(await list()).toEqual(seed);
   });
@@ -108,7 +108,7 @@ describe("on the fake store", () => {
     const { fake, execute, list } = setup();
     fake.failOn(3, new Error("row 2")); // list, row 1 succeed; row 2 (the last) throws
 
-    expect(expectLeft(await execute(clearCompleted)).kind).toBe("db");
+    expect(expectLeft(await execute.recorded(clearCompleted)).kind).toBe("db");
     expect(fake.rollbacks).toBe(1);
     expect(await list()).toEqual(seed);
   });

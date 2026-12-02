@@ -39,6 +39,10 @@ const sqliteQueries = (db: DatabaseSync) => {
       `UPDATE todos SET done = 1 - done WHERE id = ? RETURNING ${cols}`,
     ),
     remove: db.prepare(`DELETE FROM todos WHERE id = ? RETURNING ${cols}`),
+    // A taken id fails the primary key, so the insert throws and the AsyncIO rejects.
+    restore: db.prepare(
+      `INSERT INTO todos (${cols}) VALUES (?, ?, ?, ?, ?) RETURNING ${cols}`,
+    ),
     // Same rule as isOverdue: not done, has a due date, and it is before today.
     stats: db.prepare(`SELECT count(*) AS total,
         coalesce(sum(done), 0) AS done,
@@ -61,6 +65,8 @@ const sqliteQueries = (db: DatabaseSync) => {
       IO.from(() => toMaybeTodo(stmts.toggle.get(id) as Row | undefined)),
     remove: (id: number) =>
       IO.from(() => toMaybeTodo(stmts.remove.get(id) as Row | undefined)),
+    restore: ({ id, title, done, due, priority }: Todo) =>
+      IO.from(() => toTodo(stmts.restore.get(id, title, done ? 1 : 0, due, priority) as Row)),
     stats: (today: string): IO<Stats> =>
       IO.from(() => {
         const r = stmts.stats.get(today) as Row;
@@ -110,6 +116,7 @@ export const makeSqliteRepo = (db: DatabaseSync): Repo => {
     update: (id, patch) => lift(q.update(id, patch)),
     toggle: (id) => lift(q.toggle(id)),
     remove: (id) => lift(q.remove(id)),
+    restore: (todo) => lift(q.restore(todo)),
     stats: (today) => lift(q.stats(today)),
     transaction: (work) => {
       const tx = inTransaction(work);

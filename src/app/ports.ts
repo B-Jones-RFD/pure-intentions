@@ -4,6 +4,7 @@
  */
 import type { AsyncIO, Either, Reader } from "@b-jones-rfd/func-help";
 import type { AppError } from "../domain/errors.js";
+import type { Change } from "../domain/history.js";
 import type { Stats } from "../domain/stats.js";
 import type { Todo, TodoPatch } from "../domain/todo.js";
 
@@ -19,6 +20,11 @@ export interface Repo {
   update(id: number, patch: TodoPatch): AsyncIO<Todo | undefined>;
   toggle(id: number): AsyncIO<Todo | undefined>;
   remove(id: number): AsyncIO<Todo | undefined>;
+  /**
+   * Puts back a todo exactly as given, id and `done` included: how undo brings back a deleted
+   * one. Rejects if a todo with that id already exists.
+   */
+  restore(todo: Todo): AsyncIO<Todo>;
   /**
    * Runs `work` in one transaction: every change in it is kept, or none is. Rejects with
    * `work`'s error after rolling back. No other request's change lands in the middle.
@@ -41,3 +47,9 @@ export type BaseEnv = { repo: Repo; log: Logger };
 export type Env = BaseEnv & { requestId: string };
 
 export type UseCase<A> = Reader<Env, AsyncIO<Either<AppError, A>>>;
+
+/** A write's result together with the Change it made, for execute to record. */
+export type Recorded<A> = { value: A; change: Change };
+
+/** A write use case. Run it with `execute.recorded`, which records its Change on success. */
+export type Command<A> = UseCase<Recorded<A>>;

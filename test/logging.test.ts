@@ -27,14 +27,14 @@ describe("use-case log lines (AC-2)", () => {
     ["removeTodo", "todo.removed", removeTodo(1), 1],
   ] as const)("%s logs one info line with the request id and todo id", async (_, msg, useCase, id) => {
     const { execute, lines } = fakeSetup();
-    expectRight(await execute(useCase));
+    expectRight(await execute.recorded(useCase));
     expect(lines).toEqual([{ level: "info", msg, fields: { requestId: "req-1", id } }]);
   });
 
   it("logs nothing when the todo isn't found", async () => {
     const { execute, lines } = fakeSetup();
-    expectLeft(await execute(toggleTodo(99)));
-    expectLeft(await execute(removeTodo(99)));
+    expectLeft(await execute.recorded(toggleTodo(99)));
+    expectLeft(await execute.recorded(removeTodo(99)));
     expect(lines).toEqual([]);
   });
 
@@ -46,8 +46,8 @@ describe("use-case log lines (AC-2)", () => {
 
   it("each request's execute adds its own id (Reader.local)", async () => {
     const { executeFor, lines } = fakeSetup();
-    await executeFor("req-a")(addTodo(makePatch("a")));
-    await executeFor("req-b")(addTodo(makePatch("b")));
+    await executeFor("req-a").recorded(addTodo(makePatch("a")));
+    await executeFor("req-b").recorded(addTodo(makePatch("b")));
     expect(lines.map((l) => l.fields.requestId)).toEqual(["req-a", "req-b"]);
   });
 });
@@ -57,7 +57,7 @@ describe("db error log lines (AC-3, execute)", () => {
     const { fake, execute, lines } = fakeSetup();
     const boom = new Error("boom");
     fake.failNext(boom);
-    expect(expectLeft(await execute(addTodo(makePatch("x"))))).toEqual({ kind: "db", error: boom });
+    expect(expectLeft(await execute.recorded(addTodo(makePatch("x"))))).toEqual({ kind: "db", error: boom });
     expect(lines).toEqual([
       { level: "error", msg: "db.error", fields: { requestId: "req-1", error: boom } },
     ]);
@@ -67,7 +67,7 @@ describe("db error log lines (AC-3, execute)", () => {
 describe("nothing logs unless the AsyncIO runs (AC-5)", () => {
   it("a use case that fails validation logs nothing, because the AsyncIO never ran", async () => {
     const { fake, execute, lines } = fakeSetup();
-    const result = await bindAsync(parsePatch({ title: "   " }), (patch) => execute(addTodo(patch)));
+    const result = await bindAsync(parsePatch({ title: "   " }), (patch) => execute.recorded(addTodo(patch)));
     expect(expectLeft(result).kind).toBe("invalid");
     expect(fake.effects).toBe(0);
     expect(lines).toEqual([]);

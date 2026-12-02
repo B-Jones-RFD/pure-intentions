@@ -459,3 +459,87 @@ describe("stats panel (async-adapter AC-4)", () => {
     expect(panel).toContain('style="width: 33%"');
   });
 });
+
+describe("undo and redo (undo-redo)", () => {
+  const undo = () => app.request("/undo", { method: "POST" });
+  const redo = () => app.request("/redo", { method: "POST" });
+  const historyHtml = async () => (await app.request("/toolbar/history")).text();
+  /** The opening tag of the history button whose hx-post is `path`. */
+  const historyButton = (page: string, path: "/undo" | "/redo") =>
+    page.match(new RegExp(`<button[^>]*hx-post="${path}"[^>]*>`))?.[0] ?? "";
+  const disabled = (page: string, path: "/undo" | "/redo") =>
+    /\sdisabled[\s>]/.test(historyButton(page, path));
+
+  it("both buttons are disabled with nothing to undo or redo (AC-4)", async () => {
+    const page = await listPage();
+    expect(page).toContain('id="history"');
+    expect(disabled(page, "/undo")).toBe(true);
+    expect(disabled(page, "/redo")).toBe(true);
+  });
+
+  it("each button is enabled only while its stack has something (AC-4)", async () => {
+    await post({ title: "a" });
+    let bar = await historyHtml();
+    expect(disabled(bar, "/undo")).toBe(false);
+    expect(disabled(bar, "/redo")).toBe(true);
+
+    await undo();
+    bar = await historyHtml();
+    expect(disabled(bar, "/undo")).toBe(true);
+    expect(disabled(bar, "/redo")).toBe(false);
+  });
+
+  it("re-fetch on todos-changed, and listen for Ctrl+Z and Ctrl+Shift+Z", async () => {
+    const bar = await historyHtml();
+    expect(bar).toContain('hx-trigger="todos-changed from:body"');
+    expect(historyButton(bar, "/undo")).toContain("!shiftKey&amp;&amp;key.toLowerCase()==&#39;z&#39;");
+    expect(historyButton(bar, "/redo")).toMatch(/\|\|metaKey\)&amp;&amp;shiftKey/);
+  });
+
+  it("POST /undo after a delete returns the list with the todo back, and the stats", async () => {
+    await post({ title: "Keep me", due: "2026-12-24", priority: "high" });
+    await toggle("1");
+    await remove("1");
+    const res = await undo();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("HX-Trigger")).toBe("todos-changed");
+    const body = await res.text();
+    expect(body).toContain('id="todo-1"');
+    expect(body).toContain('class="todo done"');
+    expect(body).toContain(">Keep me<");
+    expect(body).toContain('datetime="2026-12-24"');
+    expect(body).toContain('data-priority="high"');
+    expect(statValues(body).total).toBe("1");
+  });
+
+  it("POST /redo puts the change back", async () => {
+    await post({ title: "a" });
+    await undo();
+    const body = await (await redo()).text();
+    expect(body).toContain('id="todo-1"');
+  });
+
+  it("with nothing to undo, returns 200 with the list as it is", async () => {
+    await seedTodos("a");
+    await undo(); // undoes the add
+    const res = await undo();
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain('id="todo-1"');
+  });
+
+  it("a storage failure gives 500 in #form-error and leaves the history as it was (AC-7, SQLite)", async () => {
+    await seedTodos("a");
+    await remove("1");
+    db.exec(`CREATE TRIGGER fail_INSERT BEFORE INSERT ON todos
+      BEGIN SELECT RAISE(ABORT, 'boom'); END`);
+
+    const res = await undo();
+    expect(res.status).toBe(500);
+    expect(res.headers.get("HX-Retarget")).toBe("#form-error");
+    expect(disabled(await historyHtml(), "/undo")).toBe(false);
+
+    db.exec("DROP TRIGGER fail_INSERT");
+    expect((await undo()).status).toBe(200);
+    expect(await listPage()).toContain('id="todo-1"');
+  });
+});

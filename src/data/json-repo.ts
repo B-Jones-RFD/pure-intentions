@@ -101,6 +101,13 @@ export const makeJsonRepo = (path: string): Repo => {
         s.todos = s.todos.filter((t) => t.id !== id);
         return copy(todo);
       }),
+    restore: (todo) =>
+      change((s) => {
+        if (find(s, todo.id)) throw new Error(`todo ${todo.id} already exists`);
+        s.todos.push({ ...todo });
+        s.nextId = Math.max(s.nextId, todo.id + 1);
+        return { ...todo };
+      }),
     stats: (today) => read((s) => statsOf(s.todos, today)),
     transaction: (work) =>
       AsyncIO.from(() =>

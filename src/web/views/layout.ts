@@ -1,7 +1,9 @@
 import { html } from "hono/html";
+import type { Available } from "../../domain/history.js";
 import type { Stats } from "../../domain/stats.js";
 import type { Todo } from "../../domain/todo.js";
 import type { ViewOptions } from "../../domain/view.js";
+import { historyButtons } from "./history.js";
 import { todoList } from "./list.js";
 import { statsPanel } from "./stats.js";
 import { toolbar } from "./toolbar.js";
@@ -18,18 +20,20 @@ const htmxConfig = JSON.stringify({
 
 /**
  * What the full page shows: the stats (for the panel and the bulk buttons) and the todos in
- * view, plus the id of the request that rendered it, for the footer.
+ * view, what can be undone or redone, plus the id of the request that rendered it, for the
+ * footer.
  */
 export type PageData = {
   stats: Stats;
   visible: Todo[];
   view: ViewOptions;
   today: string;
+  history: Available;
   requestId: string;
 };
 
 /** Styles: public/styles/base.css (layout, components) + theme-card.css (tokens). */
-export const page = ({ stats, visible, view, today, requestId }: PageData) =>
+export const page = ({ stats, visible, view, today, history, requestId }: PageData) =>
   html`<!doctype html>
     <html lang="en">
       <head>
@@ -45,6 +49,7 @@ export const page = ({ stats, visible, view, today, requestId }: PageData) =>
         <main class="app">
           <header class="app-header">
             <h1>Todos</h1>
+            ${historyButtons(history)}
           </header>
 
           ${statsPanel(stats)}

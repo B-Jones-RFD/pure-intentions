@@ -94,6 +94,13 @@ export const makeFakeRepo = (seed: readonly Todo[] = []): FakeRepo => {
         rows.delete(id);
         return current ? { ...current } : undefined;
       }),
+    restore: (todo) =>
+      effect(() => {
+        if (rows.has(todo.id)) throw new Error(`todo ${todo.id} already exists`);
+        rows.set(todo.id, { ...todo });
+        nextId = Math.max(nextId, todo.id + 1);
+        return { ...todo };
+      }),
     stats: (today) => effect(() => statsOf([...rows.values()], today)),
     // Same shape as the SQLite adapter: snapshot (BEGIN), attempt the work, restore on
     // failure (ROLLBACK) or keep the changes (COMMIT), then hand the result back with

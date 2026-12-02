@@ -34,8 +34,10 @@ Imports point inward only: `domain ← app ← data / web ← index.ts`.
 ```
 src/
   domain/   todo.ts, errors.ts, parse.ts,     pure types and parsing, no I/O
-            validate.ts, view.ts, stats.ts
+            validate.ts, view.ts, stats.ts,
+            history.ts                        undo/redo history as pure State
   app/      ports.ts, todos.ts, execute.ts    use cases and the one place effects run
+            history.ts                        applying a change; undo/redo as StateT
   data/     sqlite-repo.ts, schema.ts         SQLite adapter implementing Repo
             json-repo.ts                      JSON-file adapter implementing Repo
             gate.ts                           keeps one store's changes from interleaving
@@ -58,6 +60,8 @@ The app follows _functional core, imperative shell_. Each func-help type does on
 | `AsyncIO<A>`          | Describes any store query, sync or async, without running it   | `app/ports.ts`, `data/`, `app/todos.ts`   |
 | `Reader<Env, A>`      | Injects the repo into use cases                                | `app/todos.ts`                            |
 | `Except<A>`           | Catches a rejected or thrown storage error at the edge         | `app/execute.ts`                          |
+| `State<S, A>`         | Moves changes between the undo and redo stacks, with no I/O    | `domain/history.ts`                       |
+| `StateT<S, A>`        | Pops the history and applies the change as one computation     | `app/history.ts`                          |
 
 ### `Either`: errors as data
 
@@ -171,6 +175,36 @@ const listTodos = (view: ViewOptions): UseCase<Todo[]> =>
 ```
 
 `AsyncIO.attempt()` catches anything the query throws or rejects with, such as a constraint violation or an unreadable file, as a failed `Except`. `toEither().mapLeft(dbError)` converts it into the app's error type, and `bind` flattens the two layers of `Either`. Routes get `execute` from the request context, await it, and only ever see `Either<AppError, A>`. A route that chains a second step after `execute` uses `bindAsync` (`web/http.ts`), because `Either#bind` can't wait for a promise.
+
+### `State` and `StateT`: undo and redo
+
+Every write is a `Command<A>`: a use case whose Right carries a `Change` (`added`, `removed`, `toggled`, `edited`, or a `batch` for the bulk actions) along with its result. The undo history is two stacks of changes, and every move between them is a pure `State<History, …>` in `domain/history.ts`, tested without any storage:
+
+```ts
+export const undo: State<History, Change | undefined> = State.do(function* () {
+  const h = yield* State.get<History>();
+  const last = h.past.at(-1);
+  if (!last) return undefined;
+  yield* State.put<History>({ past: h.past.slice(0, -1), future: [...h.future, last] });
+  return invert(last);
+});
+```
+
+Undo has to pop the history *and* write to storage, and the pop must not stick if the write fails. `app/history.ts` combines the two as a `StateT<History, …>` over `AsyncIO`. The new history is `put` only after the write succeeds:
+
+```ts
+StateT.do(function* () {
+  const before = yield* StateT.get<History>(ofAsync);
+  const [change, after] = move.run(before); // the pure State
+  if (!change) return Either.right(undefined);
+  const applied = yield* StateT.lift(apply(change).run(env), ofAsync);
+  if (applied.isLeft()) return applied.map(() => change);
+  yield* StateT.put(after, ofAsync);
+  return Either.right(change);
+}, ofAsync);
+```
+
+The history itself lives in one mutable cell that only `execute` holds. Each way of running a `State` has one caller there: `execute.recorded(command)` runs the write and then `record(change).exec(history)` (only the new state is wanted), `execute.travel(step)` runs the StateT with `run` (both the value and the new state), and `execute.history(available)` reads the buttons' state with `eval` (only the value). Writes and undo/redo take turns, so two quick Ctrl+Z presses undo two changes, not one twice. The history is in memory: it is lost on restart, and keeps the latest 50 changes.
 
 ## License
 

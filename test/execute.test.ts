@@ -38,14 +38,14 @@ describe("execute", async () => {
     const { fake, execute } = setup();
     fake.failNext("not an Error");
 
-    const err = expectLeft(await execute(addTodo(makePatch("x"))));
+    const err = expectLeft(await execute.recorded(addTodo(makePatch("x"))));
     expect(err.kind).toBe("db");
     if (err.kind === "db") expect(err.error).toBeInstanceOf(Error);
   });
 
   it("passes a use case's own Left through unchanged, and logs no error for it", async () => {
     const { execute, lines } = setup();
-    expect(expectLeft(await execute(toggleTodo(42)))).toEqual({
+    expect(expectLeft(await execute.recorded(toggleTodo(42)))).toEqual({
       kind: "notFound",
       id: 42,
     });
@@ -56,6 +56,6 @@ describe("execute", async () => {
     const { fake, execute } = setup();
     fake.failNext(new Error("once"));
     expect((await execute(listTodos(defaultView))).isLeft()).toBe(true);
-    expect(expectRight(await execute(addTodo(makePatch("after")))).title).toBe("after");
+    expect(expectRight(await execute.recorded(addTodo(makePatch("after")))).title).toBe("after");
   });
 });
