@@ -28,7 +28,8 @@ Imports point inward only: `domain ← app ← data / web ← index.ts`.
 
 ```
 src/
-  domain/   todo.ts, errors.ts, parse.ts      pure types and parsing, no I/O
+  domain/   todo.ts, errors.ts, parse.ts,     pure types and parsing, no I/O
+            validate.ts
   app/      ports.ts, todos.ts, execute.ts    use cases and the one place effects run
   data/     schema.ts, repo.ts                SQLite adapter implementing Repo
   web/      app.ts, http.ts, routes/, views/  Hono routes and htmx fragments
@@ -52,7 +53,7 @@ The app follows _functional core, imperative shell_. Each func-help type does on
 
 ### `Either`: errors as data
 
-All failures share one union, `AppError` (`validation`, `notFound`, `db`), in `domain/errors.ts`. Every operation that can fail returns `Either<AppError, A>`, so routes never need `try`/`catch`.
+All failures share one union, `AppError` (`invalid`, `notFound`, `db`), in `domain/errors.ts`. `invalid` carries a list of `{ field, message }` issues, so one error can report several bad fields. Every operation that can fail returns `Either<AppError, A>`, so routes never need `try`/`catch`.
 
 - **Parsing with `Either.do`.** `parseTitle` is a generator. Each `yield*` runs a check, and the first `Left` stops the block and becomes the result:
 
@@ -74,6 +75,19 @@ All failures share one union, `AppError` (`validation`, `notFound`, `db`), in `d
 
   `check` builds the values with `Either.right` and `Either.left`. Note the order of the type arguments: `Either.right<R, L>` takes the right type first, and `Either.left<L, R>` takes the left type first.
 
+- **Every bad field at once with `validateAll`.** `Either.do` and `Either.sequence` stop at the first `Left`: right for dependent checks inside one field, wrong for a form of independent fields. `validateAll` in `domain/validate.ts` is `Either.sequence` that collects every `Left` instead, and `bimap` turns the result into one `invalid` error or a `TodoPatch` in one step:
+
+  ```ts
+  validateAll([
+    parseTitle(body.title),
+    parseDue(body.due),
+    parsePriority(body.priority),
+  ]).bimap(
+    (errors): AppError => mergeInvalid(errors),
+    ([title, due, priority]) => ({ title, due, priority }),
+  );
+  ```
+
 - **Missing rows with `Either.fromNullable`.** The repo's toggle and delete return `Todo | undefined`. The use cases turn `undefined` into `notFound(id)`:
 
   ```ts
@@ -83,12 +97,12 @@ All failures share one union, `AppError` (`validation`, `notFound`, `db`), in `d
 - **Combining steps with `bind`, `mapLeft` and `fold`.** Each route parses, runs a use case, logs database errors, then folds both cases into one HTTP response:
 
   ```ts
-  parseTitle(body.title)
-    .bind((title) => execute(addTodo(title)))
+  parsePatch(body)
+    .bind((patch) => execute(addTodo(patch)))
     .mapLeft(logIfDb)
     .fold(
       (err) => c.html(errorView(err), statusFor(err)),
-      (todo) => c.html(todoItem(todo)),
+      (todo) => c.html(item(todo)),
     );
   ```
 

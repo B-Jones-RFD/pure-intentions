@@ -1,16 +1,27 @@
 /** Use cases: Reader<Env, IO<Either<AppError, A>>>. The repo is injected; nothing runs until asked. */
 import { Either, IO, Reader } from "@b-jones-rfd/func-help";
 import { type AppError, notFound } from "../domain/errors.js";
-import type { Todo } from "../domain/todo.js";
+import type { Todo, TodoPatch } from "../domain/todo.js";
 import type { Env, UseCase } from "./ports.js";
 
 export const listTodos: UseCase<Todo[]> = Reader.asks(({ repo }: Env) =>
   repo.list().map((todos) => Either.right<Todo[], AppError>(todos)),
 );
 
-export const addTodo = (title: string): UseCase<Todo> =>
+export const getTodo = (id: number): UseCase<Todo> =>
   Reader.asks(({ repo }: Env) =>
-    repo.insert(title).map((todo) => Either.right<Todo, AppError>(todo)),
+    repo.get(id).map((t) => Either.fromNullable(t, () => notFound(id))),
+  );
+
+export const addTodo = (patch: TodoPatch): UseCase<Todo> =>
+  Reader.asks(({ repo }: Env) =>
+    repo.insert(patch).map((todo) => Either.right<Todo, AppError>(todo)),
+  );
+
+/** Replaces title, due and priority; keeps `done`. */
+export const editTodo = (id: number, patch: TodoPatch): UseCase<Todo> =>
+  Reader.asks(({ repo }: Env) =>
+    repo.update(id, patch).map((t) => Either.fromNullable(t, () => notFound(id))),
   );
 
 export const toggleTodo = (id: number): UseCase<Todo> =>

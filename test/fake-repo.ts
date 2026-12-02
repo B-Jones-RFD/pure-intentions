@@ -4,7 +4,22 @@
  */
 import { IO } from "@b-jones-rfd/func-help";
 import type { Repo } from "../src/app/ports.js";
-import type { Todo } from "../src/domain/todo.js";
+import type { Todo, TodoPatch } from "../src/domain/todo.js";
+
+/** A todo with the edit-todos defaults (no due date, normal priority) unless given. */
+export const makeTodo = (t: Pick<Todo, "id" | "title" | "done"> & Partial<Todo>): Todo => ({
+  due: null,
+  priority: "normal",
+  ...t,
+});
+
+/** A patch with the same defaults. */
+export const makePatch = (title: string, rest: Partial<TodoPatch> = {}): TodoPatch => ({
+  title,
+  due: null,
+  priority: "normal",
+  ...rest,
+});
 
 export type FakeRepo = {
   readonly repo: Repo;
@@ -44,11 +59,24 @@ export const makeFakeRepo = (seed: readonly Todo[] = []): FakeRepo => {
       effect(() =>
         [...rows.values()].sort((a, b) => a.id - b.id).map((t) => ({ ...t })),
       ),
-    insert: (title) =>
+    get: (id) =>
       effect(() => {
-        const todo: Todo = { id: nextId++, title, done: false };
+        const current = rows.get(id);
+        return current ? { ...current } : undefined;
+      }),
+    insert: (patch) =>
+      effect(() => {
+        const todo: Todo = { id: nextId++, done: false, ...patch };
         rows.set(todo.id, todo);
         return { ...todo };
+      }),
+    update: (id, patch) =>
+      effect(() => {
+        const current = rows.get(id);
+        if (!current) return undefined;
+        const next = { ...current, ...patch };
+        rows.set(id, next);
+        return { ...next };
       }),
     toggle: (id) =>
       effect(() => {

@@ -2,17 +2,19 @@
 import { describe, expect, it } from "vitest";
 import {
   addTodo,
+  editTodo,
+  getTodo,
   listTodos,
   removeTodo,
   toggleTodo,
 } from "../src/app/todos.js";
 import type { Todo } from "../src/domain/todo.js";
 import { expectLeft, expectRight } from "./either.js";
-import { makeFakeRepo } from "./fake-repo.js";
+import { makeFakeRepo, makePatch, makeTodo } from "./fake-repo.js";
 
 const seed: Todo[] = [
-  { id: 1, title: "Buy milk", done: false },
-  { id: 2, title: "Walk dog", done: true },
+  makeTodo({ id: 1, title: "Buy milk", done: false }),
+  makeTodo({ id: 2, title: "Walk dog", done: true }),
 ];
 
 const setup = () => {
@@ -35,9 +37,37 @@ describe("listTodos", () => {
 describe("addTodo", () => {
   it("returns the new todo, not done, and it appears in the list", () => {
     const { repo, list } = setup();
-    const todo = expectRight(addTodo("Write tests").run({ repo }).run());
-    expect(todo).toEqual({ id: 3, title: "Write tests", done: false });
+    const patch = makePatch("Write tests", { due: "2026-12-31", priority: "high" });
+    const todo = expectRight(addTodo(patch).run({ repo }).run());
+    expect(todo).toEqual({ id: 3, done: false, ...patch });
     expect(list()).toContainEqual(todo);
+  });
+});
+
+describe("getTodo", () => {
+  it("returns the todo, or Left notFound for a missing id", () => {
+    const { repo } = setup();
+    expect(expectRight(getTodo(2).run({ repo }).run())).toEqual(seed[1]);
+    expect(expectLeft(getTodo(99).run({ repo }).run())).toEqual({ kind: "notFound", id: 99 });
+  });
+});
+
+describe("editTodo", () => {
+  it("replaces title, due and priority and keeps done (AC-2)", () => {
+    const { repo, list } = setup();
+    const patch = makePatch("Walk the dog", { due: "2026-12-05", priority: "low" });
+    const edited = expectRight(editTodo(2, patch).run({ repo }).run());
+    expect(edited).toEqual({ id: 2, done: true, ...patch });
+    expect(list().find((t) => t.id === 2)).toEqual(edited);
+  });
+
+  it("gives Left notFound for a missing id and changes nothing", () => {
+    const { repo, list } = setup();
+    expect(expectLeft(editTodo(99, makePatch("x")).run({ repo }).run())).toEqual({
+      kind: "notFound",
+      id: 99,
+    });
+    expect(list()).toEqual(seed);
   });
 });
 

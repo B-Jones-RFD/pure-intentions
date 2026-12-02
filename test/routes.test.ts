@@ -13,8 +13,11 @@ let app: ReturnType<typeof createApp>;
 beforeEach(() => {
   db = new DatabaseSync(":memory:");
   migrate(db);
-  app = createApp(makeExecute({ repo: makeRepo(db) }));
+  app = createApp(makeExecute({ repo: makeRepo(db) }), () => TODAY);
 });
+
+/** The fixed "today" the app is built with, so overdue doesn't depend on the clock. */
+const TODAY = "2026-12-02";
 
 afterEach(() => {
   db.close();
@@ -231,5 +234,154 @@ describe("routes (AC-6)", () => {
   it("contain no try/catch", () => {
     const src = readFileSync(new URL("../src/web/routes/todos.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/\btry\s*\{|\bcatch\s*\(/);
+  });
+});
+
+const put = (id: string, form: Record<string, string>) =>
+  app.request(`/todos/${id}`, { method: "PUT", body: new URLSearchParams(form) });
+/** The opening tag of the form control named `name`. */
+const controlTag = (body: string, name: string) =>
+  body.match(new RegExp(`<(?:input|select)[^>]*name="${name}"[^>]*>`))?.[0] ?? "";
+const isInvalid = (body: string, name: string) =>
+  controlTag(body, name).includes('aria-invalid="true"');
+
+describe("POST /todos with due and priority", () => {
+  it("saves both and shows them in .todo-meta", async () => {
+    const res = await post({ title: "Renew", due: "2026-12-20", priority: "high" });
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain('data-priority="high"');
+    expect(body).toMatch(/<span class="badge priority">high<\/span>/);
+    expect(body).toContain('<time class="due" datetime="2026-12-20"');
+    expect(body).toContain("Due Dec 20");
+  });
+
+  it("reports every bad field at once", async () => {
+    const res = await post({ title: "", due: "2026-02-30", priority: "urgent" });
+    expect(res.status).toBe(422);
+    expect(res.headers.get("HX-Retarget")).toBe("#form-error");
+    const body = await res.text();
+    expect(body).toContain("Title is required");
+    expect(body).toContain("Due date isn&#39;t a real date");
+    expect(body).toContain("Priority must be low, normal or high");
+  });
+});
+
+describe("GET /todos/:id/edit", () => {
+  it("returns the item as li.todo.editing with .edit-form and the current values", async () => {
+    await post({ title: "Edit me", due: "2026-12-20", priority: "low" });
+    const res = await app.request("/todos/1/edit");
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain('class="todo editing"');
+    expect(body).toContain('class="edit-form"');
+    expect(body).toContain('hx-put="/todos/1"');
+    expect(controlTag(body, "title")).toContain('value="Edit me"');
+    expect(controlTag(body, "due")).toContain('value="2026-12-20"');
+    expect(body).toMatch(/<option value="low" selected>/);
+    expect(body).not.toContain("aria-invalid");
+  });
+
+  it("returns 404 for a missing id", async () => {
+    expect((await app.request("/todos/99/edit")).status).toBe(404);
+  });
+});
+
+describe("PUT /todos/:id", () => {
+  it("shows both errors at once with aria-invalid on both fields (AC-1)", async () => {
+    await post({ title: "Keep me" });
+    const res = await put("1", { title: "", due: "2026-02-30", priority: "normal" });
+    expect(res.status).toBe(422);
+    const body = await res.text();
+    expect(body).toContain('class="todo editing"');
+    expect(body).toContain("Title is required");
+    expect(body).toContain("Due date isn&#39;t a real date");
+    expect(isInvalid(body, "title")).toBe(true);
+    expect(isInvalid(body, "due")).toBe(true);
+    expect(isInvalid(body, "priority")).toBe(false);
+    expect(controlTag(body, "due")).toContain('value="2026-02-30"'); // what was typed
+    expect(res.headers.get("HX-Trigger")).toBeNull();
+    expect(await listPage()).toContain(">Keep me<"); // nothing saved
+  });
+
+  it("replaces the item in place and keeps its done state (AC-2)", async () => {
+    await post({ title: "Old" });
+    await toggle("1");
+    const res = await put("1", { title: "New", due: "2026-12-24", priority: "high" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("HX-Trigger")).toBe("todos-changed");
+    const body = await res.text();
+    expect(body).toContain('id="todo-1"');
+    expect(body).toContain('class="todo done"');
+    expect(body).toContain("checked");
+    expect(body).toContain(">New<");
+    expect(body).toContain('data-priority="high"');
+    const page = await listPage();
+    expect(page).toContain(">New<");
+    expect(page).not.toContain(">Old<");
+  });
+
+  it("returns 404 for a missing id and 422 for a bad one", async () => {
+    expect((await put("99", { title: "x" })).status).toBe(404);
+    const bad = await put("abc", { title: "x" });
+    expect(bad.status).toBe(422);
+    expect(await bad.text()).toContain("Bad id: abc");
+  });
+});
+
+describe("GET /todos/:id (Cancel, AC-3)", () => {
+  it("restores the read-only item without saving", async () => {
+    await post({ title: "Unchanged", priority: "low" });
+    await app.request("/todos/1/edit");
+    const res = await app.request("/todos/1");
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain('class="todo"');
+    expect(body).not.toContain("editing");
+    expect(body).toContain(">Unchanged<");
+    expect(body).toContain('data-priority="low"');
+    expect(res.headers.get("HX-Trigger")).toBeNull();
+  });
+
+  it("is what the edit form's Cancel button fetches", async () => {
+    await post({ title: "x" });
+    const form = await (await app.request("/todos/1/edit")).text();
+    expect(form).toMatch(/<button\s+type="button"\s+hx-get="\/todos\/1"/);
+  });
+});
+
+describe(".overdue (AC-4)", () => {
+  it("marks only items due before today", async () => {
+    await post({ title: "Yesterday", due: "2026-12-01" });
+    await post({ title: "Today", due: TODAY });
+    await post({ title: "No date" });
+    const page = await listPage();
+    const liTag = (id: number) => page.match(new RegExp(`<li\\s+id="todo-${id}"[^>]*>`))?.[0] ?? "";
+    expect(liTag(1)).toContain("overdue");
+    expect(liTag(2)).not.toContain("overdue");
+    expect(liTag(3)).not.toContain("overdue");
+    expect(page).toContain("Due Dec 1 · overdue");
+  });
+});
+
+describe("migrate (AC-5)", () => {
+  it("upgrades a database with the old table without losing rows", async () => {
+    const old = new DatabaseSync(":memory:");
+    old.exec(`CREATE TABLE todos (
+      id    INTEGER PRIMARY KEY,
+      title TEXT    NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+      done  INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+    )`);
+    old.exec("INSERT INTO todos (title, done) VALUES ('Old one', 0), ('Old two', 1)");
+
+    migrate(old);
+    migrate(old); // a second run is a no-op
+
+    expect(old.prepare("SELECT id, title, done, due, priority FROM todos ORDER BY id").all()).toEqual([
+      { id: 1, title: "Old one", done: 0, due: null, priority: "normal" },
+      { id: 2, title: "Old two", done: 1, due: null, priority: "normal" },
+    ]);
+    expect(() => old.exec("UPDATE todos SET priority = 'urgent' WHERE id = 1")).toThrow();
+    old.close();
   });
 });

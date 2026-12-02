@@ -4,14 +4,14 @@ import { makeExecute } from "../src/app/execute.js";
 import { clearCompleted, completeAll, listTodos } from "../src/app/todos.js";
 import type { Todo } from "../src/domain/todo.js";
 import { expectLeft, expectRight } from "./either.js";
-import { makeFakeRepo } from "./fake-repo.js";
+import { makeFakeRepo, makeTodo } from "./fake-repo.js";
 
 const seed: Todo[] = [
-  { id: 1, title: "One", done: false },
-  { id: 2, title: "Two", done: true },
-  { id: 3, title: "Three", done: false },
-  { id: 4, title: "Four", done: true },
-  { id: 5, title: "Five", done: false },
+  makeTodo({ id: 1, title: "One", done: false }),
+  makeTodo({ id: 2, title: "Two", done: true }),
+  makeTodo({ id: 3, title: "Three", done: false }),
+  makeTodo({ id: 4, title: "Four", done: true }),
+  makeTodo({ id: 5, title: "Five", done: false }),
 ];
 
 const setup = (rows: readonly Todo[] = seed) => {

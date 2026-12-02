@@ -14,7 +14,7 @@ const htmxConfig = JSON.stringify({
 });
 
 /** Styles: public/styles/base.css (layout, components) + theme-card.css (tokens). */
-export const page = (todos: Todo[]) =>
+export const page = (todos: Todo[], today: string) =>
   html`<!doctype html>
     <html lang="en">
       <head>
@@ -47,6 +47,14 @@ export const page = (todos: Todo[]) =>
                 placeholder="What needs doing?"
                 autofocus
               />
+              <label class="visually-hidden" for="new-due">Due</label>
+              <input id="new-due" type="date" name="due" />
+              <label class="visually-hidden" for="new-priority">Priority</label>
+              <select id="new-priority" name="priority">
+                <option value="low">Low</option>
+                <option value="normal" selected>Normal</option>
+                <option value="high">High</option>
+              </select>
               <button class="primary">Add</button>
             </form>
             <div id="form-error" class="form-errors"></div>
@@ -55,7 +63,7 @@ export const page = (todos: Todo[]) =>
           ${toolbar(todos)}
 
           <ul id="todo-list" class="todo-list">
-            ${todos.map(todoItem)}
+            ${todos.map((t) => todoItem(t, today))}
           </ul>
         </main>
       </body>

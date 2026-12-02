@@ -5,7 +5,7 @@ import { makeExecute } from "../src/app/execute.js";
 import { addTodo, listTodos, toggleTodo } from "../src/app/todos.js";
 import type { AppError } from "../src/domain/errors.js";
 import { expectLeft, expectRight } from "./either.js";
-import { makeFakeRepo } from "./fake-repo.js";
+import { makeFakeRepo, makePatch } from "./fake-repo.js";
 
 const setup = () => {
   const fake = makeFakeRepo();
@@ -31,7 +31,7 @@ describe("execute", () => {
     const { fake, execute } = setup();
     fake.failNext("not an Error");
 
-    const err = expectLeft(execute(addTodo("x")));
+    const err = expectLeft(execute(addTodo(makePatch("x"))));
     expect(err.kind).toBe("db");
     if (err.kind === "db") expect(err.error).toBeInstanceOf(Error);
   });
@@ -48,6 +48,6 @@ describe("execute", () => {
     const { fake, execute } = setup();
     fake.failNext(new Error("once"));
     expect(execute(listTodos).isLeft()).toBe(true);
-    expect(expectRight(execute(addTodo("after"))).title).toBe("after");
+    expect(expectRight(execute(addTodo(makePatch("after")))).title).toBe("after");
   });
 });
