@@ -13,6 +13,7 @@
   },
   "files": [
     "dist",
+    "public",
     "src",
     "README.md"
   ],
@@ -32,7 +33,9 @@
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
+    "fast-check": "^4.11.0",
     "tsx": "^4.23.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "5.1.2"
   }
 }

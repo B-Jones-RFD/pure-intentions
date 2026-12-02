@@ -1,0 +1,114 @@
+/*
+ * Theme C: Card.
+ * Clean product UI: neutral grey page, white rounded cards, indigo accent,
+ * pill filters. Follows the system light/dark setting.
+ */
+
+:root {
+  --bg: #f3f4f7;
+  --surface: #ffffff;
+  --surface-2: #f6f7fb;
+  --text: #171a21;
+  --muted: #687082;
+  --border: #e3e6ed;
+  --accent: #4f46e5;
+  --accent-ink: #ffffff;
+  --danger: #c62f3d;
+  --focus: #6366f1;
+
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-body);
+
+  --radius: 14px;
+  --radius-sm: 9px;
+  --shadow: 0 1px 2px rgb(16 24 40 / 5%), 0 8px 24px -12px rgb(16 24 40 / 14%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --surface: #171a21;
+    --surface-2: #1e222b;
+    --text: #e8eaf0;
+    --muted: #98a0b2;
+    --border: #2a2f3a;
+    --accent: #8b85ff;
+    --accent-ink: #0f1115;
+    --danger: #ff6b7a;
+    --focus: #a5a1ff;
+    --shadow: 0 8px 24px -12px rgb(0 0 0 / 60%);
+  }
+}
+
+.app-header h1 {
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+
+/* Stats and add form sit on their own cards. */
+.stats,
+.add-form-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 1rem 1.1rem;
+}
+
+.add-form-wrap {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.todo {
+  border-top-color: var(--surface-2);
+  padding: 0.8rem 1rem;
+}
+
+.filters {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 0.2rem;
+  border-radius: 999px;
+}
+
+.filters a {
+  border-radius: 999px;
+  padding: 0.25rem 0.85rem;
+}
+
+.filters a[aria-current="page"] {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 8%);
+}
+
+button,
+input[type="search"],
+input[type="date"],
+input:not([type]),
+select {
+  border-radius: var(--radius-sm);
+}
+
+button.primary {
+  box-shadow: 0 1px 2px rgb(79 70 229 / 30%);
+}
+
+.badge {
+  background: var(--surface-2);
+  border-color: transparent;
+  font-weight: 500;
+}
+
+.todo[data-priority="high"] .badge.priority {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: transparent;
+}
+
+input[type="checkbox"] {
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+}

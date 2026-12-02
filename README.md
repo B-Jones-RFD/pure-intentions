@@ -33,6 +33,8 @@ src/
   data/     schema.ts, repo.ts                SQLite adapter implementing Repo
   web/      app.ts, http.ts, routes/, views/  Hono routes and htmx fragments
   index.ts                                    composition root: db → repo → execute → app → serve
+public/
+  styles/   base.css, theme-card.css          served at /styles/* (run from the project root)
 ```
 
 `index.ts` is the only module with side effects at import time. Everything else can be imported and tested on its own, for example with `new DatabaseSync(':memory:')` and Hono's `app.request()`.

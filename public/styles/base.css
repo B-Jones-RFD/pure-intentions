@@ -1,0 +1,460 @@
+/*
+ * pure-intentions base styles.
+ *
+ * Layout and components only. Every colour, font, radius and shadow comes from a
+ * custom property, so a theme file (theme-*.css) only sets tokens plus a few accents.
+ * Load order: base.css, then one theme file.
+ *
+ * Markup hooks match the planned views (see .briefs/ui-theme.md).
+ */
+
+:root {
+  /* Defaults; themes override these. */
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --surface-2: #f2f2f2;
+  --text: #1d1d1f;
+  --muted: #6b6b70;
+  --border: #dedede;
+  --accent: #2f5bd3;
+  --accent-ink: #ffffff;
+  --danger: #b3261e;
+  --warn: #9a6700;
+  --ok: #1f7a3d;
+  --focus: var(--accent);
+
+  --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-body);
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --shadow: none;
+  --gap: 0.75rem;
+  --measure: 42rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.5 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+.app {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem 4rem;
+  display: grid;
+  gap: 1.25rem;
+}
+
+/* ---------- Header and history ---------- */
+
+.app-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gap);
+}
+
+.app-header h1 {
+  margin: 0;
+  font: 700 2rem/1.1 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.history {
+  display: flex;
+  gap: 0.25rem;
+}
+
+/* ---------- Buttons and fields ---------- */
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  padding: 0.4rem 0.8rem;
+  line-height: 1.2;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+button.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+button.icon {
+  border-color: transparent;
+  background: transparent;
+  padding: 0.25rem 0.45rem;
+  color: var(--muted);
+}
+
+button.icon:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+button.icon.delete:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+input[type="text"],
+input[type="search"],
+input[type="date"],
+input:not([type]),
+select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.6rem;
+  min-width: 0;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+[aria-invalid="true"] {
+  border-color: var(--danger) !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- Stats ---------- */
+
+.stats {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.stat-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stat {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.stat-value {
+  font: 700 1.25rem/1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.meter {
+  height: 0.35rem;
+  background: var(--surface-2);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 200ms ease;
+}
+
+/* ---------- Add form and errors ---------- */
+
+.add-form {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 0.5rem;
+}
+
+.form-errors:empty {
+  display: none;
+}
+
+.form-errors ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.error {
+  color: var(--danger);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+/* ---------- Toolbar: filters, search, sort, bulk ---------- */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.filters {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.filters a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+}
+
+.filters a:hover {
+  color: var(--text);
+}
+
+.filters a[aria-current="page"] {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.toolbar .search {
+  flex: 1 1 10rem;
+}
+
+.bulk {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+  justify-content: flex-end;
+  font-size: 0.9rem;
+}
+
+/* ---------- Todo list ---------- */
+
+.todo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.todo {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--gap);
+  padding: 0.7rem 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+.todo:first-child {
+  border-top: 0;
+}
+
+.todo-body {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.todo-title {
+  overflow-wrap: anywhere;
+}
+
+.todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.todo-meta:empty {
+  display: none;
+}
+
+.todo-actions {
+  display: flex;
+  gap: 0.15rem;
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+
+.todo:hover .todo-actions,
+.todo:focus-within .todo-actions {
+  opacity: 1;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.todo[data-priority="high"] .badge.priority {
+  color: var(--danger);
+  border-color: currentColor;
+}
+
+.todo[data-priority="low"] .badge.priority {
+  opacity: 0.7;
+}
+
+.todo.overdue .due {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.todo.done .todo-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.todo.done .todo-meta {
+  opacity: 0.6;
+}
+
+/* Inline edit state */
+
+.todo.editing {
+  grid-template-columns: 1fr;
+  background: var(--surface-2);
+}
+
+.edit-form {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.5rem;
+}
+
+.edit-form .edit-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.edit-form .form-errors {
+  grid-column: 1 / -1;
+}
+
+.empty {
+  margin: 0;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* ---------- Footer ---------- */
+
+.app-footer {
+  color: var(--muted);
+  font: 0.75rem/1.4 var(--font-mono);
+  text-align: center;
+}
+
+/* ---------- htmx ---------- */
+
+.htmx-request {
+  opacity: 0.6;
+  transition: opacity 150ms ease;
+}
+
+.htmx-added {
+  animation: arrive 220ms ease-out;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+@media (max-width: 560px) {
+  .add-form,
+  .edit-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .add-form input[name="title"],
+  .edit-form input[name="title"],
+  .add-form button {
+    grid-column: 1 / -1;
+  }
+  .bulk {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -47,3 +47,6 @@ dist/
 
 # test output
 coverage/
+
+# feature briefs (repo is public)
+.briefs/

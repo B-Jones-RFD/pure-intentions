@@ -12,36 +12,48 @@ const htmxConfig = JSON.stringify({
   ],
 });
 
+/** Styles: public/styles/base.css (layout, components) + theme-card.css (tokens). */
 export const page = (todos: Todo[]) =>
   html`<!doctype html>
-    <html>
+    <html lang="en">
       <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Todos</title>
         <meta name="htmx-config" content="${htmxConfig}" />
+        <link rel="stylesheet" href="/styles/base.css" />
+        <link rel="stylesheet" href="/styles/theme-card.css" />
         <script src="https://unpkg.com/htmx.org@2"></script>
-        <style>
-          .done span {
-            text-decoration: line-through;
-            opacity: 0.6;
-          }
-          .error {
-            color: crimson;
-          }
-        </style>
       </head>
       <body>
-        <h1>Todos</h1>
-        <form
-          hx-post="/todos"
-          hx-target="#todo-list"
-          hx-swap="beforeend"
-          hx-on::after-request="if (event.detail.xhr.status === 200) this.reset()"
-        >
-          <input name="title" placeholder="What needs doing?" autofocus />
-          <button>Add</button>
-          <div id="form-error"></div>
-        </form>
-        <ul id="todo-list">
-          ${todos.map(todoItem)}
-        </ul>
+        <main class="app">
+          <header class="app-header">
+            <h1>Todos</h1>
+          </header>
+
+          <div class="add-form-wrap">
+            <form
+              class="add-form"
+              hx-post="/todos"
+              hx-target="#todo-list"
+              hx-swap="beforeend"
+              hx-on::after-request="if (event.detail.xhr.status === 200) this.reset()"
+            >
+              <label class="visually-hidden" for="new-title">Title</label>
+              <input
+                id="new-title"
+                name="title"
+                placeholder="What needs doing?"
+                autofocus
+              />
+              <button class="primary">Add</button>
+            </form>
+            <div id="form-error" class="form-errors"></div>
+          </div>
+
+          <ul id="todo-list" class="todo-list">
+            ${todos.map(todoItem)}
+          </ul>
+        </main>
       </body>
     </html>`;
