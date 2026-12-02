@@ -36,25 +36,47 @@ export const getTodo = (id: number): UseCase<Todo> =>
     repo.get(id).map((t) => Either.fromNullable(t, () => notFound(id))),
   );
 
+/*
+ * Logging. A use case logs inside its IO, so a line is written only when the query runs:
+ * building or reading a use case logs nothing. `insert` always gives a todo, so addTodo uses
+ * IO#tap. The others can find no row, so they log with Either#tap inside `map`, which runs
+ * on Right (the row was found) only.
+ */
+
 export const addTodo = (patch: TodoPatch): UseCase<Todo> =>
-  Reader.asks(({ repo }: Env) =>
-    repo.insert(patch).map((todo) => Either.right<Todo, AppError>(todo)),
+  Reader.asks(({ repo, log, requestId }: Env) =>
+    repo
+      .insert(patch)
+      .tap((t) => log.info("todo.added", { requestId, id: t.id }))
+      .map((todo) => Either.right<Todo, AppError>(todo)),
   );
 
 /** Replaces title, due and priority; keeps `done`. */
 export const editTodo = (id: number, patch: TodoPatch): UseCase<Todo> =>
-  Reader.asks(({ repo }: Env) =>
-    repo.update(id, patch).map((t) => Either.fromNullable(t, () => notFound(id))),
+  Reader.asks(({ repo, log, requestId }: Env) =>
+    repo.update(id, patch).map((t) =>
+      Either.fromNullable<AppError, Todo>(t, () => notFound(id)).tap((found) =>
+        log.info("todo.edited", { requestId, id: found.id }),
+      ),
+    ),
   );
 
 export const toggleTodo = (id: number): UseCase<Todo> =>
-  Reader.asks(({ repo }: Env) =>
-    repo.toggle(id).map((t) => Either.fromNullable(t, () => notFound(id))),
+  Reader.asks(({ repo, log, requestId }: Env) =>
+    repo.toggle(id).map((t) =>
+      Either.fromNullable<AppError, Todo>(t, () => notFound(id)).tap((found) =>
+        log.info("todo.toggled", { requestId, id: found.id }),
+      ),
+    ),
   );
 
 export const removeTodo = (id: number): UseCase<Todo> =>
-  Reader.asks(({ repo }: Env) =>
-    repo.remove(id).map((t) => Either.fromNullable(t, () => notFound(id))),
+  Reader.asks(({ repo, log, requestId }: Env) =>
+    repo.remove(id).map((t) =>
+      Either.fromNullable<AppError, Todo>(t, () => notFound(id)).tap((found) =>
+        log.info("todo.removed", { requestId, id: found.id }),
+      ),
+    ),
   );
 
 /*

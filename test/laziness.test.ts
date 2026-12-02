@@ -11,6 +11,7 @@ import {
 } from "../src/app/todos.js";
 import { defaultView } from "../src/domain/view.js";
 import { makeFakeRepo, makePatch, makeTodo } from "./fake-repo.js";
+import { testEnv } from "./logger.js";
 
 const cases: [string, () => UseCase<unknown>][] = [
   ["listTodos", () => listTodos(defaultView)],
@@ -25,7 +26,7 @@ describe("use cases are lazy", () => {
   it.each(cases)("%s runs no effect until its IO is run, then exactly one", (_, build) => {
     const fake = makeFakeRepo([makeTodo({ id: 1, title: "Seed", done: false })]);
 
-    const io = build().run({ repo: fake.repo });
+    const io = build().run(testEnv(fake.repo));
     expect(fake.effects).toBe(0);
 
     io.run();
@@ -34,7 +35,7 @@ describe("use cases are lazy", () => {
 
   it("runs the effect again each time the same IO is run", () => {
     const fake = makeFakeRepo();
-    const io = listTodos(defaultView).run({ repo: fake.repo });
+    const io = listTodos(defaultView).run(testEnv(fake.repo));
     io.run();
     io.run();
     expect(fake.effects).toBe(2);

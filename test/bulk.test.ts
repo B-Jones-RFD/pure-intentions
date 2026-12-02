@@ -6,6 +6,7 @@ import type { Todo } from "../src/domain/todo.js";
 import { defaultView } from "../src/domain/view.js";
 import { expectLeft, expectRight } from "./either.js";
 import { makeFakeRepo, makeTodo } from "./fake-repo.js";
+import { makeCollectingLogger, TEST_REQUEST_ID, testEnv } from "./logger.js";
 
 const seed: Todo[] = [
   makeTodo({ id: 1, title: "One", done: false }),
@@ -17,7 +18,9 @@ const seed: Todo[] = [
 
 const setup = (rows: readonly Todo[] = seed) => {
   const fake = makeFakeRepo(rows);
-  const execute = makeExecute({ repo: fake.repo });
+  const execute = makeExecute({ repo: fake.repo, log: makeCollectingLogger().log })(
+    TEST_REQUEST_ID,
+  );
   // Back in id order: these tests check what is stored, not the default (newest-first) sort.
   const list = () =>
     expectRight(execute(listTodos(defaultView))).sort((a, b) => a.id - b.id);
@@ -57,7 +60,7 @@ describe("completeAll", () => {
 
   it("is lazy: nothing runs until the IO is run", () => {
     const { fake } = setup();
-    const io = completeAll.run({ repo: fake.repo });
+    const io = completeAll.run(testEnv(fake.repo));
     expect(fake.effects).toBe(0);
     io.run();
     expect(fake.effects).toBe(4); // list + three toggles

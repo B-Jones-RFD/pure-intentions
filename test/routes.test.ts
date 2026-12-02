@@ -1,19 +1,27 @@
 /** AC-6: the real app over an in-memory SQLite database, driven by app.request(). No file on disk. */
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeExecute } from "../src/app/execute.js";
 import { makeRepo } from "../src/data/repo.js";
 import { migrate } from "../src/data/schema.js";
 import { createApp } from "../src/web/app.js";
+import { type CollectingLogger, makeCollectingLogger } from "./logger.js";
 
 let db: DatabaseSync;
 let app: ReturnType<typeof createApp>;
+let logger: CollectingLogger;
 
 beforeEach(() => {
   db = new DatabaseSync(":memory:");
   migrate(db);
-  app = createApp(makeExecute({ repo: makeRepo(db) }), () => TODAY);
+  logger = makeCollectingLogger();
+  // A fixed request id, so two renders of the same list give the same page, footer included.
+  app = createApp(
+    makeExecute({ repo: makeRepo(db), log: logger.log }),
+    () => TODAY,
+    () => "fixed-request-id",
+  );
 });
 
 /** The fixed "today" the app is built with, so overdue doesn't depend on the clock. */
@@ -133,14 +141,12 @@ describe("POST /todos/complete-all", () => {
     await seedTodos("a", "b", "c", "d");
     failRow("UPDATE", 3);
     const before = await listPage();
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await bulk("complete-all");
     expect(res.status).toBe(500);
     expect(res.headers.get("HX-Retarget")).toBe("#form-error");
     expect(res.headers.get("HX-Trigger")).toBeNull();
-    expect(spy).toHaveBeenCalledOnce();
-    spy.mockRestore();
+    expect(logger.lines.filter((l) => l.level === "error")).toHaveLength(1);
 
     expect(await listPage()).toBe(before);
     expect(before).not.toContain('class="todo done"');
@@ -185,10 +191,9 @@ describe("POST /todos/clear-completed", () => {
     await seedTodos("a", "b", "c");
     for (const id of ["1", "2", "3"]) await toggle(id);
     failRow("DELETE", 3);
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect((await bulk("clear-completed")).status).toBe(500);
-    spy.mockRestore();
+    expect(logger.lines.filter((l) => l.level === "error")).toHaveLength(1);
 
     const page = await listPage();
     for (const id of [1, 2, 3]) expect(page).toContain(`id="todo-${id}"`);

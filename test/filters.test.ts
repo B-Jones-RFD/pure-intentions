@@ -9,6 +9,7 @@ import { migrate } from "../src/data/schema.js";
 import type { Todo } from "../src/domain/todo.js";
 import { defaultView } from "../src/domain/view.js";
 import { createApp } from "../src/web/app.js";
+import { makeCollectingLogger } from "./logger.js";
 
 let db: DatabaseSync;
 let app: ReturnType<typeof createApp>;
@@ -16,7 +17,10 @@ let app: ReturnType<typeof createApp>;
 beforeEach(() => {
   db = new DatabaseSync(":memory:");
   migrate(db);
-  app = createApp(makeExecute({ repo: makeRepo(db) }), () => "2026-12-02");
+  app = createApp(
+    makeExecute({ repo: makeRepo(db), log: makeCollectingLogger().log }),
+    () => "2026-12-02",
+  );
 });
 
 afterEach(() => {

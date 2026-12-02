@@ -14,11 +14,20 @@ const htmxConfig = JSON.stringify({
   ],
 });
 
-/** What the full page shows: every todo (for the bulk buttons) and the ones in view. */
-export type PageData = { all: Todo[]; visible: Todo[]; view: ViewOptions; today: string };
+/**
+ * What the full page shows: every todo (for the bulk buttons) and the ones in view, plus the
+ * id of the request that rendered it, for the footer.
+ */
+export type PageData = {
+  all: Todo[];
+  visible: Todo[];
+  view: ViewOptions;
+  today: string;
+  requestId: string;
+};
 
 /** Styles: public/styles/base.css (layout, components) + theme-card.css (tokens). */
-export const page = ({ all, visible, view, today }: PageData) =>
+export const page = ({ all, visible, view, today, requestId }: PageData) =>
   html`<!doctype html>
     <html lang="en">
       <head>
@@ -69,6 +78,8 @@ export const page = ({ all, visible, view, today }: PageData) =>
           <ul id="todo-list" class="todo-list">
             ${todoList(visible, view, today)}
           </ul>
+
+          <footer class="app-footer">request ${requestId.slice(0, 8)}</footer>
         </main>
       </body>
     </html>`;

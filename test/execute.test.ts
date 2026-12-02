@@ -7,10 +7,16 @@ import type { AppError } from "../src/domain/errors.js";
 import { defaultView } from "../src/domain/view.js";
 import { expectLeft, expectRight } from "./either.js";
 import { makeFakeRepo, makePatch } from "./fake-repo.js";
+import { makeCollectingLogger, TEST_REQUEST_ID } from "./logger.js";
 
 const setup = () => {
   const fake = makeFakeRepo();
-  return { fake, execute: makeExecute({ repo: fake.repo }) };
+  const logger = makeCollectingLogger();
+  return {
+    fake,
+    lines: logger.lines,
+    execute: makeExecute({ repo: fake.repo, log: logger.log })(TEST_REQUEST_ID),
+  };
 };
 
 describe("execute", () => {
@@ -37,12 +43,13 @@ describe("execute", () => {
     if (err.kind === "db") expect(err.error).toBeInstanceOf(Error);
   });
 
-  it("passes a use case's own Left through unchanged", () => {
-    const { execute } = setup();
+  it("passes a use case's own Left through unchanged, and logs no error for it", () => {
+    const { execute, lines } = setup();
     expect(expectLeft(execute(toggleTodo(42)))).toEqual({
       kind: "notFound",
       id: 42,
     });
+    expect(lines).toEqual([]);
   });
 
   it("returns Right on success, and the next call after a failure succeeds", () => {

@@ -19,6 +19,16 @@ export interface Repo {
   transaction<A>(work: IO<A>): IO<A>;
 }
 
-export type Env = { repo: Repo };
+/** Where use cases send log lines. `fields` carry context such as the request id. */
+export interface Logger {
+  info(msg: string, fields?: Record<string, unknown>): void;
+  error(msg: string, fields?: Record<string, unknown>): void;
+}
+
+/** What every request shares. Built once, in index.ts. */
+export type BaseEnv = { repo: Repo; log: Logger };
+
+/** What a use case reads: the shared env plus the id of the request it runs for. */
+export type Env = BaseEnv & { requestId: string };
 
 export type UseCase<A> = Reader<Env, IO<Either<AppError, A>>>;
