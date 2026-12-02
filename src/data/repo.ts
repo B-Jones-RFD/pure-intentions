@@ -38,5 +38,25 @@ export const makeRepo = (db: DatabaseSync): Repo => {
       IO.from(() => toMaybeTodo(stmts.toggle.get(id) as Row | undefined)),
     remove: (id) =>
       IO.from(() => toMaybeTodo(stmts.remove.get(id) as Row | undefined)),
+    /**
+     * BEGIN, run `work` under attempt(), then COMMIT or ROLLBACK. func-help 0.6.4 has no
+     * IO counterpart to AsyncIO.fromExcept, so the failure is rethrown from inside `map`
+     * after ROLLBACK; execute's own attempt() catches it and makes it a db AppError.
+     */
+    transaction: <A>(work: IO<A>): IO<A> =>
+      IO.from(() => db.exec("BEGIN"))
+        .bind(() => work.attempt())
+        .map((result) =>
+          result.fold(
+            (err) => {
+              db.exec("ROLLBACK");
+              throw err;
+            },
+            (a) => {
+              db.exec("COMMIT");
+              return a;
+            },
+          ),
+        ),
   };
 };

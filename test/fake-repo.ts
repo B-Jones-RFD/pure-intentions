@@ -12,18 +12,26 @@ export type FakeRepo = {
   readonly effects: number;
   /** The next effect that runs throws `error` instead of touching the Map. One-shot. */
   failNext(error: unknown): void;
+  /**
+   * The nth effect to run from now (1-based) throws `error`; the ones before it run normally.
+   * One-shot. For a bulk action the list is effect 1, so "row 3" is `failOn(4, …)`.
+   */
+  failOn(n: number, error: unknown): void;
+  /** How many times `transaction` has rolled back. */
+  readonly rollbacks: number;
 };
 
 export const makeFakeRepo = (seed: readonly Todo[] = []): FakeRepo => {
   const rows = new Map<number, Todo>(seed.map((t) => [t.id, { ...t }]));
   let nextId = Math.max(0, ...seed.map((t) => t.id)) + 1;
   let effects = 0;
-  let pending: { error: unknown } | undefined;
+  let rollbacks = 0;
+  let pending: { remaining: number; error: unknown } | undefined;
 
   const effect = <A>(body: () => A): IO<A> =>
     IO.from(() => {
       effects++;
-      if (pending) {
+      if (pending && --pending.remaining === 0) {
         const { error } = pending;
         pending = undefined;
         throw error;
@@ -56,6 +64,23 @@ export const makeFakeRepo = (seed: readonly Todo[] = []): FakeRepo => {
         rows.delete(id);
         return current ? { ...current } : undefined;
       }),
+    // Same shape as the SQLite adapter: snapshot (BEGIN), attempt the work, restore and
+    // rethrow on failure (ROLLBACK), or keep the changes (COMMIT). Not itself an effect.
+    transaction: (work) =>
+      IO.from(() => ({ rows: new Map(rows), nextId }))
+        .bind((snapshot) => work.attempt().map((result) => ({ snapshot, result })))
+        .map(({ snapshot, result }) =>
+          result.fold(
+            (err) => {
+              rows.clear();
+              for (const [id, t] of snapshot.rows) rows.set(id, t);
+              nextId = snapshot.nextId;
+              rollbacks++;
+              throw err;
+            },
+            (a) => a,
+          ),
+        ),
   };
 
   return {
@@ -63,8 +88,14 @@ export const makeFakeRepo = (seed: readonly Todo[] = []): FakeRepo => {
     get effects() {
       return effects;
     },
+    get rollbacks() {
+      return rollbacks;
+    },
     failNext(error) {
-      pending = { error };
+      pending = { remaining: 1, error };
+    },
+    failOn(n, error) {
+      pending = { remaining: n, error };
     },
   };
 };

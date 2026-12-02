@@ -1,6 +1,7 @@
 import { html } from "hono/html";
 import type { Todo } from "../../domain/todo.js";
 import { todoItem } from "./todo.js";
+import { toolbar } from "./toolbar.js";
 
 // htmx 2 doesn't swap 4xx/5xx by default; this lets our error fragments render.
 const htmxConfig = JSON.stringify({
@@ -50,6 +51,8 @@ export const page = (todos: Todo[]) =>
             </form>
             <div id="form-error" class="form-errors"></div>
           </div>
+
+          ${toolbar(todos)}
 
           <ul id="todo-list" class="todo-list">
             ${todos.map(todoItem)}

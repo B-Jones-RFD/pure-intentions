@@ -12,6 +12,8 @@ export interface Repo {
   insert(title: string): IO<Todo>;
   toggle(id: number): IO<Todo | undefined>;
   remove(id: number): IO<Todo | undefined>;
+  /** Runs `work` in one transaction. Rolls back and rethrows if it throws. */
+  transaction<A>(work: IO<A>): IO<A>;
 }
 
 export type Env = { repo: Repo };
