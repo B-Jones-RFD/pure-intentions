@@ -1,9 +1,10 @@
 /**
- * In-memory Repo over a Map: no SQLite. Every method returns IO.from(...), so calling
- * repo.list() only builds a description; `effects` counts only IOs that actually run.
+ * In-memory Repo over a Map: no SQLite. Every method returns AsyncIO.from(...), so calling
+ * repo.list() only builds a description; `effects` counts only AsyncIOs that actually run.
  */
-import { IO } from "@b-jones-rfd/func-help";
+import { AsyncIO } from "@b-jones-rfd/func-help";
 import type { Repo } from "../src/app/ports.js";
+import { statsOf } from "../src/domain/stats.js";
 import type { Todo, TodoPatch } from "../src/domain/todo.js";
 
 /** A todo with the edit-todos defaults (no due date, normal priority) unless given. */
@@ -23,7 +24,7 @@ export const makePatch = (title: string, rest: Partial<TodoPatch> = {}): TodoPat
 
 export type FakeRepo = {
   readonly repo: Repo;
-  /** How many repo effects have run (incremented inside the IO thunk). */
+  /** How many repo effects have run (incremented inside the AsyncIO thunk). */
   readonly effects: number;
   /** The next effect that runs throws `error` instead of touching the Map. One-shot. */
   failNext(error: unknown): void;
@@ -43,8 +44,9 @@ export const makeFakeRepo = (seed: readonly Todo[] = []): FakeRepo => {
   let rollbacks = 0;
   let pending: { remaining: number; error: unknown } | undefined;
 
-  const effect = <A>(body: () => A): IO<A> =>
-    IO.from(() => {
+  // An async function: a throw in the body becomes a rejection, as in a real async store.
+  const effect = <A>(body: () => A): AsyncIO<A> =>
+    AsyncIO.from(async () => {
       effects++;
       if (pending && --pending.remaining === 0) {
         const { error } = pending;
@@ -92,23 +94,27 @@ export const makeFakeRepo = (seed: readonly Todo[] = []): FakeRepo => {
         rows.delete(id);
         return current ? { ...current } : undefined;
       }),
-    // Same shape as the SQLite adapter: snapshot (BEGIN), attempt the work, restore and
-    // rethrow on failure (ROLLBACK), or keep the changes (COMMIT). Not itself an effect.
+    stats: (today) => effect(() => statsOf([...rows.values()], today)),
+    // Same shape as the SQLite adapter: snapshot (BEGIN), attempt the work, restore on
+    // failure (ROLLBACK) or keep the changes (COMMIT), then hand the result back with
+    // fromExcept. Not itself an effect. No gate: tests run one use case at a time.
     transaction: (work) =>
-      IO.from(() => ({ rows: new Map(rows), nextId }))
+      AsyncIO.of(undefined)
+        .map(() => ({ rows: new Map(rows), nextId }))
         .bind((snapshot) => work.attempt().map((result) => ({ snapshot, result })))
-        .map(({ snapshot, result }) =>
+        .map(({ snapshot, result }) => {
           result.fold(
-            (err) => {
+            () => {
               rows.clear();
               for (const [id, t] of snapshot.rows) rows.set(id, t);
               nextId = snapshot.nextId;
               rollbacks++;
-              throw err;
             },
-            (a) => a,
-          ),
-        ),
+            () => undefined,
+          );
+          return result;
+        })
+        .bind((result) => AsyncIO.fromExcept(result)),
   };
 
   return {

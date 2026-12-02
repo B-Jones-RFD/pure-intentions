@@ -4,10 +4,11 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeExecute } from "../src/app/execute.js";
 import { addTodo, getTodo, removeTodo, toggleTodo } from "../src/app/todos.js";
-import { makeRepo } from "../src/data/repo.js";
+import { makeSqliteRepo } from "../src/data/sqlite-repo.js";
 import { migrate } from "../src/data/schema.js";
 import { parsePatch } from "../src/domain/parse.js";
 import { createApp } from "../src/web/app.js";
+import { bindAsync } from "../src/web/http.js";
 import { expectLeft, expectRight } from "./either.js";
 import { makeFakeRepo, makePatch, makeTodo } from "./fake-repo.js";
 import { type CollectingLogger, makeCollectingLogger, testEnv } from "./logger.js";
@@ -24,60 +25,60 @@ describe("use-case log lines (AC-2)", () => {
     ["addTodo", "todo.added", addTodo(makePatch("New")), 2],
     ["toggleTodo", "todo.toggled", toggleTodo(1), 1],
     ["removeTodo", "todo.removed", removeTodo(1), 1],
-  ] as const)("%s logs one info line with the request id and todo id", (_, msg, useCase, id) => {
+  ] as const)("%s logs one info line with the request id and todo id", async (_, msg, useCase, id) => {
     const { execute, lines } = fakeSetup();
-    expectRight(execute(useCase));
+    expectRight(await execute(useCase));
     expect(lines).toEqual([{ level: "info", msg, fields: { requestId: "req-1", id } }]);
   });
 
-  it("logs nothing when the todo isn't found", () => {
+  it("logs nothing when the todo isn't found", async () => {
     const { execute, lines } = fakeSetup();
-    expectLeft(execute(toggleTodo(99)));
-    expectLeft(execute(removeTodo(99)));
+    expectLeft(await execute(toggleTodo(99)));
+    expectLeft(await execute(removeTodo(99)));
     expect(lines).toEqual([]);
   });
 
-  it("logs nothing for a read", () => {
+  it("logs nothing for a read", async () => {
     const { execute, lines } = fakeSetup();
-    expectRight(execute(getTodo(1)));
+    expectRight(await execute(getTodo(1)));
     expect(lines).toEqual([]);
   });
 
-  it("each request's execute adds its own id (Reader.local)", () => {
+  it("each request's execute adds its own id (Reader.local)", async () => {
     const { executeFor, lines } = fakeSetup();
-    executeFor("req-a")(addTodo(makePatch("a")));
-    executeFor("req-b")(addTodo(makePatch("b")));
+    await executeFor("req-a")(addTodo(makePatch("a")));
+    await executeFor("req-b")(addTodo(makePatch("b")));
     expect(lines.map((l) => l.fields.requestId)).toEqual(["req-a", "req-b"]);
   });
 });
 
 describe("db error log lines (AC-3, execute)", () => {
-  it("logs one error line with the request id and the thrown Error", () => {
+  it("logs one error line with the request id and the thrown Error", async () => {
     const { fake, execute, lines } = fakeSetup();
     const boom = new Error("boom");
     fake.failNext(boom);
-    expect(expectLeft(execute(addTodo(makePatch("x"))))).toEqual({ kind: "db", error: boom });
+    expect(expectLeft(await execute(addTodo(makePatch("x"))))).toEqual({ kind: "db", error: boom });
     expect(lines).toEqual([
       { level: "error", msg: "db.error", fields: { requestId: "req-1", error: boom } },
     ]);
   });
 });
 
-describe("nothing logs unless the IO runs (AC-5)", () => {
-  it("a use case that fails validation logs nothing, because the IO never ran", () => {
+describe("nothing logs unless the AsyncIO runs (AC-5)", () => {
+  it("a use case that fails validation logs nothing, because the AsyncIO never ran", async () => {
     const { fake, execute, lines } = fakeSetup();
-    const result = parsePatch({ title: "   " }).bind((patch) => execute(addTodo(patch)));
+    const result = await bindAsync(parsePatch({ title: "   " }), (patch) => execute(addTodo(patch)));
     expect(expectLeft(result).kind).toBe("invalid");
     expect(fake.effects).toBe(0);
     expect(lines).toEqual([]);
   });
 
-  it("supplying the env builds the IO but logs nothing until it is run", () => {
+  it("supplying the env builds the AsyncIO but logs nothing until it is run", async () => {
     const fake = makeFakeRepo();
     const { log, lines } = makeCollectingLogger();
     const io = addTodo(makePatch("Lazy")).run(testEnv(fake.repo, log));
     expect(lines).toEqual([]);
-    io.run();
+    await io.run();
     expect(lines).toHaveLength(1);
   });
 });
@@ -95,7 +96,7 @@ describe("the web edge", () => {
     let n = 0;
     ids = [];
     app = createApp(
-      makeExecute({ repo: makeRepo(db), log: logger.log }),
+      makeExecute({ repo: makeSqliteRepo(db), log: logger.log }),
       () => "2026-12-02",
       () => {
         const id = `0123abcd-req-${++n}`;
@@ -128,7 +129,7 @@ describe("the web edge", () => {
 
   it("makes a new UUID per request by default (AC-1)", async () => {
     const real = createApp(
-      makeExecute({ repo: makeRepo(db), log: logger.log }),
+      makeExecute({ repo: makeSqliteRepo(db), log: logger.log }),
       () => "2026-12-02",
     );
     const [a, b] = [await real.request("/"), await real.request("/")];

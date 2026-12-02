@@ -3,9 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeExecute } from "../src/app/execute.js";
-import { makeRepo } from "../src/data/repo.js";
+import { makeSqliteRepo } from "../src/data/sqlite-repo.js";
 import { migrate } from "../src/data/schema.js";
 import { createApp } from "../src/web/app.js";
+import { statsPanelIn, statValues, withoutStats } from "./html.js";
 import { type CollectingLogger, makeCollectingLogger } from "./logger.js";
 
 let db: DatabaseSync;
@@ -18,7 +19,7 @@ beforeEach(() => {
   logger = makeCollectingLogger();
   // A fixed request id, so two renders of the same list give the same page, footer included.
   app = createApp(
-    makeExecute({ repo: makeRepo(db), log: logger.log }),
+    makeExecute({ repo: makeSqliteRepo(db), log: logger.log }),
     () => TODAY,
     () => "fixed-request-id",
   );
@@ -92,11 +93,13 @@ describe("PATCH /todos/:id/toggle", () => {
 });
 
 describe("DELETE /todos/:id", () => {
-  it("returns 200 with an empty body and removes the todo", async () => {
+  it("returns 200 with only the stats out-of-band and removes the todo", async () => {
     await post({ title: "Gone soon" });
     const res = await remove("1");
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe("");
+    const body = await res.text();
+    expect(withoutStats(body)).toBe("");
+    expect(statsPanelIn(body)).toContain('hx-swap-oob="true"');
     expect(await listPage()).not.toContain('id="todo-1"');
   });
 
@@ -390,5 +393,69 @@ describe("migrate (AC-5)", () => {
     ]);
     expect(() => old.exec("UPDATE todos SET priority = 'urgent' WHERE id = 1")).toThrow();
     old.close();
+  });
+});
+
+describe("stats panel (async-adapter AC-4)", () => {
+  const putForm = (id: string, form: Record<string, string>) =>
+    app.request(`/todos/${id}`, { method: "PUT", body: new URLSearchParams(form) });
+
+  it("is on the page, not out-of-band, with zeros for no todos", async () => {
+    const page = await listPage();
+    const panel = statsPanelIn(page);
+    expect(panel).toContain('class="stats"');
+    expect(panel).not.toContain("hx-swap-oob");
+    expect(statValues(page)).toEqual({
+      total: "0",
+      active: "0",
+      done: "0",
+      complete: "0%",
+      overdue: "0",
+    });
+  });
+
+  it("comes back out-of-band, up to date, after add, toggle, edit and delete", async () => {
+    const add = await (await post({ title: "a", due: "2026-12-01" })).text();
+    expect(statsPanelIn(add)).toContain('hx-swap-oob="true"');
+    expect(statValues(add)).toMatchObject({ total: "1", active: "1", overdue: "1" });
+
+    await post({ title: "b" });
+    const toggled = await (await toggle("1")).text();
+    expect(statValues(toggled)).toEqual({
+      total: "2",
+      active: "1",
+      done: "1",
+      complete: "50%",
+      overdue: "0", // a done todo is never overdue
+    });
+
+    const edited = await (await putForm("2", { title: "b", due: "2026-11-30" })).text();
+    expect(statsPanelIn(edited)).toContain('hx-swap-oob="true"');
+    expect(statValues(edited)).toMatchObject({ overdue: "1" });
+
+    const removed = await (await remove("1")).text();
+    expect(statValues(removed)).toMatchObject({ total: "1", done: "0", complete: "0%" });
+  });
+
+  it("comes back out-of-band after both bulk actions", async () => {
+    await seedTodos("a", "b", "c");
+    const completed = await (await bulk("complete-all")).text();
+    expect(statsPanelIn(completed)).toContain('hx-swap-oob="true"');
+    expect(statValues(completed)).toMatchObject({ total: "3", done: "3", complete: "100%" });
+
+    const cleared = await (await bulk("clear-completed")).text();
+    expect(statValues(cleared)).toMatchObject({ total: "0", done: "0", complete: "0%" });
+  });
+
+  it("isn't sent when a change fails", async () => {
+    expect(statsPanelIn(await (await toggle("99")).text())).toBe("");
+    expect(statsPanelIn(await (await post({ title: "" })).text())).toBe("");
+  });
+
+  it("sets the meter's width and aria-valuenow to the percent complete", async () => {
+    await seedTodos("a", "b", "c");
+    const panel = statsPanelIn(await (await toggle("1")).text());
+    expect(panel).toContain('aria-valuenow="33"');
+    expect(panel).toContain('style="width: 33%"');
   });
 });

@@ -1,4 +1,4 @@
-/** AC-4: a use case is a description. Supplying the env runs nothing; running the IO runs one effect. */
+/** AC-4: a use case is a description. Supplying the env runs nothing; running the AsyncIO runs one effect. */
 import { describe, expect, it } from "vitest";
 import type { UseCase } from "../src/app/ports.js";
 import {
@@ -23,21 +23,21 @@ const cases: [string, () => UseCase<unknown>][] = [
 ];
 
 describe("use cases are lazy", () => {
-  it.each(cases)("%s runs no effect until its IO is run, then exactly one", (_, build) => {
+  it.each(cases)("%s runs no effect until its AsyncIO is run, then exactly one", async (_, build) => {
     const fake = makeFakeRepo([makeTodo({ id: 1, title: "Seed", done: false })]);
 
     const io = build().run(testEnv(fake.repo));
     expect(fake.effects).toBe(0);
 
-    io.run();
+    await io.run();
     expect(fake.effects).toBe(1);
   });
 
-  it("runs the effect again each time the same IO is run", () => {
+  it("runs the effect again each time the same AsyncIO is run", async () => {
     const fake = makeFakeRepo();
     const io = listTodos(defaultView).run(testEnv(fake.repo));
-    io.run();
-    io.run();
+    await io.run();
+    await io.run();
     expect(fake.effects).toBe(2);
   });
 });

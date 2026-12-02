@@ -1,7 +1,9 @@
 import { html } from "hono/html";
+import type { Stats } from "../../domain/stats.js";
 import type { Todo } from "../../domain/todo.js";
 import type { ViewOptions } from "../../domain/view.js";
 import { todoList } from "./list.js";
+import { statsPanel } from "./stats.js";
 import { toolbar } from "./toolbar.js";
 
 // htmx 2 doesn't swap 4xx/5xx by default; this lets our error fragments render.
@@ -15,11 +17,11 @@ const htmxConfig = JSON.stringify({
 });
 
 /**
- * What the full page shows: every todo (for the bulk buttons) and the ones in view, plus the
- * id of the request that rendered it, for the footer.
+ * What the full page shows: the stats (for the panel and the bulk buttons) and the todos in
+ * view, plus the id of the request that rendered it, for the footer.
  */
 export type PageData = {
-  all: Todo[];
+  stats: Stats;
   visible: Todo[];
   view: ViewOptions;
   today: string;
@@ -27,7 +29,7 @@ export type PageData = {
 };
 
 /** Styles: public/styles/base.css (layout, components) + theme-card.css (tokens). */
-export const page = ({ all, visible, view, today, requestId }: PageData) =>
+export const page = ({ stats, visible, view, today, requestId }: PageData) =>
   html`<!doctype html>
     <html lang="en">
       <head>
@@ -44,6 +46,8 @@ export const page = ({ all, visible, view, today, requestId }: PageData) =>
           <header class="app-header">
             <h1>Todos</h1>
           </header>
+
+          ${statsPanel(stats)}
 
           <div class="add-form-wrap">
             <form
@@ -73,7 +77,7 @@ export const page = ({ all, visible, view, today, requestId }: PageData) =>
             <div id="form-error" class="form-errors"></div>
           </div>
 
-          ${toolbar(all, view)}
+          ${toolbar(stats, view)}
 
           <ul id="todo-list" class="todo-list">
             ${todoList(visible, view, today)}

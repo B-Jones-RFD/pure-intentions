@@ -1,9 +1,10 @@
 /**
- * Each route is parse → execute → one positional `fold(onLeft, onRight)`.
+ * Each route is parse → execute → one positional `fold(onLeft, onRight)`. `execute` returns a
+ * promise, so a route awaits it, and chains a second step with `bindAsync` (http.ts).
  * GET / reads the view from its own query string; every other route reads the view the
  * browser is showing from HX-Current-URL, so a change keeps the current filter.
+ * Every successful change also sends the stats panel out-of-band.
  */
-import { Either } from "@b-jones-rfd/func-help";
 import { type Context, Hono } from "hono";
 import { html } from "hono/html";
 import type { UseCase } from "../../app/ports.js";
@@ -13,18 +14,22 @@ import {
   clearCompleted,
   completeAll,
   editTodo,
+  getStats,
   getTodo,
   listTodos,
+  pageData,
   removeTodo,
   toggleTodo,
+  withStats,
 } from "../../app/todos.js";
 import { parseId, parsePatch } from "../../domain/parse.js";
 import type { AppEnv } from "../app.js";
-import { defaultView, matches, parseView } from "../../domain/view.js";
-import { statusFor, viewFromCurrentUrl } from "../http.js";
+import { matches, parseView } from "../../domain/view.js";
+import { bindAsync, statusFor, viewFromCurrentUrl } from "../http.js";
 import { errorView } from "../views/errors.js";
 import { page } from "../views/layout.js";
 import { listFragment, todoList } from "../views/list.js";
+import { statsPanel } from "../views/stats.js";
 import {
   clearFormError,
   editItem,
@@ -56,26 +61,24 @@ export const todoRoutes = (today: () => string) => {
   const routes = new Hono<AppEnv>();
   const item = (todo: Todo) => todoItem(todo, today());
 
-  /** Full page on a normal load; only the list (and show links, out-of-band) for htmx. */
-  routes.get("/", (c) => {
+  /**
+   * Full page on a normal load: the list and the stats, queried at the same time (pageData).
+   * Only the list (and show links, out-of-band) for htmx: a filter doesn't change the stats.
+   */
+  routes.get("/", async (c) => {
     const { execute, requestId } = c.var;
     const view = parseView(c.req.query());
-    return wantsFragment(c)
-      ? execute(listTodos(view))
-          .fold(
-            (err) => c.html(errorView(err), 500, vary),
-            (visible) => c.html(listFragment(visible, view, today()), 200, vary),
-          )
-      : Either.do(function* () {
-          const visible = yield* execute(listTodos(view));
-          const all = yield* execute(listTodos(defaultView));
-          return { visible, all };
-        })
-          .fold(
-            (err) => c.html(errorView(err), 500, vary),
-            ({ visible, all }) =>
-              c.html(page({ all, visible, view, today: today(), requestId }), 200, vary),
-          );
+    const now = today();
+    if (wantsFragment(c))
+      return (await execute(listTodos(view))).fold(
+        (err) => c.html(errorView(err), 500, vary),
+        (visible) => c.html(listFragment(visible, view, now), 200, vary),
+      );
+    return (await execute(pageData(view, now))).fold(
+      (err) => c.html(errorView(err), 500, vary),
+      ({ todos, stats }) =>
+        c.html(page({ stats, visible: todos, view, today: now, requestId }), 200, vary),
+    );
   });
 
   /** Adds, then re-renders the list: the new todo's place depends on the view's sort. */
@@ -83,62 +86,57 @@ export const todoRoutes = (today: () => string) => {
     const { execute } = c.var;
     const body = await c.req.parseBody();
     const view = currentView(c);
-    return parsePatch(body)
-      .bind((patch) => execute(addTodo(patch)))
-      .bind(() => execute(listTodos(view)))
-      .fold(
-        (err) =>
-          c.html(errorView(err), statusFor(err), {
-            "HX-Retarget": "#form-error",
-            "HX-Reswap": "innerHTML",
-          }),
-        (visible) =>
-          c.html(
-            html`${todoList(visible, view, today())}${clearFormError}`,
-            200,
-            changed,
-          ),
-      );
+    const now = today();
+    const added = await bindAsync(parsePatch(body), (patch) => execute(addTodo(patch)));
+    return (await bindAsync(added, () => execute(pageData(view, now)))).fold(
+      (err) =>
+        c.html(errorView(err), statusFor(err), {
+          "HX-Retarget": "#form-error",
+          "HX-Reswap": "innerHTML",
+        }),
+      ({ todos, stats }) =>
+        c.html(
+          html`${todoList(todos, view, now)}${clearFormError}${statsPanel(stats, true)}`,
+          200,
+          changed,
+        ),
+    );
   });
 
-  /** A toggled todo that no longer fits the view gets an empty body, which removes its <li>. */
-  routes.patch("/todos/:id/toggle", (c) => {
+  /**
+   * A toggled todo that no longer fits the view gets no item, only the stats out-of-band:
+   * htmx takes those out first, and the empty rest replaces (removes) the <li>.
+   */
+  routes.patch("/todos/:id/toggle", async (c) => {
     const { execute } = c.var;
     const view = currentView(c);
-    return Either.do(function* () {
-      const id = yield* parseId(c.req.param("id"));
-      return yield* execute(toggleTodo(id));
-    })
-      .fold(
-        (err) => c.html(errorView(err), statusFor(err)),
-        (todo) =>
-          matches(todo, view)
-            ? c.html(item(todo), 200, changed)
-            : c.body(null, 200, changed),
-      );
+    const result = await bindAsync(parseId(c.req.param("id")), (id) =>
+      execute(withStats(toggleTodo(id), today())),
+    );
+    return result.fold(
+      (err) => c.html(errorView(err), statusFor(err)),
+      ([todo, stats]) =>
+        c.html(
+          html`${matches(todo, view) ? item(todo) : ""}${statsPanel(stats, true)}`,
+          200,
+          changed,
+        ),
+    );
   });
 
   /** Read-only item: what Cancel swaps back in. Saves nothing. */
-  routes.get("/todos/:id", (c) =>
-    Either.do(function* () {
-      const id = yield* parseId(c.req.param("id"));
-      return yield* c.var.execute(getTodo(id));
-    })
-      .fold(
-        (err) => c.html(errorView(err), statusFor(err)),
-        (todo) => c.html(item(todo)),
-      ),
+  routes.get("/todos/:id", async (c) =>
+    (await bindAsync(parseId(c.req.param("id")), (id) => c.var.execute(getTodo(id)))).fold(
+      (err) => c.html(errorView(err), statusFor(err)),
+      (todo) => c.html(item(todo)),
+    ),
   );
 
-  routes.get("/todos/:id/edit", (c) =>
-    Either.do(function* () {
-      const id = yield* parseId(c.req.param("id"));
-      return yield* c.var.execute(getTodo(id));
-    })
-      .fold(
-        (err) => c.html(errorView(err), statusFor(err)),
-        (todo) => c.html(editItem(todo.id, editValuesOf(todo))),
-      ),
+  routes.get("/todos/:id/edit", async (c) =>
+    (await bindAsync(parseId(c.req.param("id")), (id) => c.var.execute(getTodo(id)))).fold(
+      (err) => c.html(errorView(err), statusFor(err)),
+      (todo) => c.html(editItem(todo.id, editValuesOf(todo))),
+    ),
   );
 
   /**
@@ -149,59 +147,62 @@ export const todoRoutes = (today: () => string) => {
     const { execute } = c.var;
     const body = await c.req.parseBody();
     return parseId(c.req.param("id")).fold(
-      (err) => c.html(errorView(err), statusFor(err)),
-      (id) =>
-        parsePatch(body)
-          .bind((patch) => execute(editTodo(id, patch)))
-          .fold(
-            (err) =>
-              err.kind === "invalid"
-                ? c.html(editItem(id, editValuesFrom(body), err.issues), 422)
-                : c.html(errorView(err), statusFor(err)),
-            (todo) => c.html(item(todo), 200, changed),
-          ),
+      async (err) => c.html(errorView(err), statusFor(err)),
+      async (id) =>
+        (
+          await bindAsync(parsePatch(body), (patch) =>
+            execute(withStats(editTodo(id, patch), today())),
+          )
+        ).fold(
+          (err) =>
+            err.kind === "invalid"
+              ? c.html(editItem(id, editValuesFrom(body), err.issues), 422)
+              : c.html(errorView(err), statusFor(err)),
+          ([todo, stats]) =>
+            c.html(html`${item(todo)}${statsPanel(stats, true)}`, 200, changed),
+        ),
     );
   });
 
-  routes.delete("/todos/:id", (c) =>
-    Either.do(function* () {
-      const id = yield* parseId(c.req.param("id"));
-      return yield* c.var.execute(removeTodo(id));
-    })
-      .fold(
-        (err) => c.html(errorView(err), statusFor(err)),
-        () => c.body(null, 200, changed), // empty body + outerHTML swap removes the <li>
-      ),
+  /** Only the stats, out-of-band: the empty rest + the outerHTML swap removes the <li>. */
+  routes.delete("/todos/:id", async (c) =>
+    (
+      await bindAsync(parseId(c.req.param("id")), (id) =>
+        c.var.execute(withStats(removeTodo(id), today())),
+      )
+    ).fold(
+      (err) => c.html(errorView(err), statusFor(err)),
+      ([, stats]) => c.html(statsPanel(stats, true), 200, changed),
+    ),
   );
 
   /** Re-fetched by the bulk buttons themselves whenever a route sends HX-Trigger: todos-changed. */
-  routes.get("/toolbar/bulk", (c) =>
-    c.var.execute(listTodos(defaultView))
-      .fold(
-        (err) => c.html(errorView(err), statusFor(err)),
-        (all) => c.html(bulkButtons(all)),
-      ),
+  routes.get("/toolbar/bulk", async (c) =>
+    (await c.var.execute(getStats(today()))).fold(
+      (err) => c.html(errorView(err), statusFor(err)),
+      (stats) => c.html(bulkButtons(stats)),
+    ),
   );
 
   /**
    * Bulk actions: run the transaction, then read the list back in the current view and
-   * re-render it into #todo-list. A failure goes to #form-error instead, so the list stays
-   * as it was.
+   * re-render it into #todo-list, with the stats out-of-band. A failure goes to #form-error
+   * instead, so the list stays as it was.
    */
   const bulk = (path: string, action: UseCase<unknown>) =>
-    routes.post(path, (c) => {
+    routes.post(path, async (c) => {
       const { execute } = c.var;
       const view = currentView(c);
-      return execute(action)
-        .bind(() => execute(listTodos(view)))
-        .fold(
-          (err) =>
-            c.html(errorView(err), statusFor(err), {
-              "HX-Retarget": "#form-error",
-              "HX-Reswap": "innerHTML",
-            }),
-          (visible) => c.html(todoList(visible, view, today()), 200, changed),
-        );
+      const now = today();
+      return (await bindAsync(await execute(action), () => execute(pageData(view, now)))).fold(
+        (err) =>
+          c.html(errorView(err), statusFor(err), {
+            "HX-Retarget": "#form-error",
+            "HX-Reswap": "innerHTML",
+          }),
+        ({ todos, stats }) =>
+          c.html(html`${todoList(todos, view, now)}${statsPanel(stats, true)}`, 200, changed),
+      );
     });
 
   bulk("/todos/complete-all", completeAll);

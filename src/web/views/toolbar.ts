@@ -1,5 +1,5 @@
 import { html } from "hono/html";
-import type { Todo } from "../../domain/todo.js";
+import type { Stats } from "../../domain/stats.js";
 import {
   defaultView,
   MAX_QUERY,
@@ -68,10 +68,10 @@ export const filters = (view: ViewOptions, oob = false) =>
 
 const disabledIf = (cond: boolean) => (cond ? "disabled" : "");
 
-/** Enabled by what exists across every todo, not just the ones in view. */
-export const bulkButtons = (all: Todo[]) => {
-  const anyActive = all.some((t) => !t.done);
-  const anyDone = all.some((t) => t.done);
+/** Enabled by what exists across every todo, not just the ones in view: the stats' counts. */
+export const bulkButtons = ({ active, done }: Pick<Stats, "active" | "done">) => {
+  const anyActive = active > 0;
+  const anyDone = done > 0;
   return html`<div
     id="bulk"
     class="bulk"
@@ -99,8 +99,8 @@ export const bulkButtons = (all: Todo[]) => {
   </div>`;
 };
 
-/** `all` decides the bulk buttons; `view` decides the filter, search and sort controls. */
-export const toolbar = (all: Todo[], view: ViewOptions) =>
+/** `stats` decides the bulk buttons; `view` decides the filter, search and sort controls. */
+export const toolbar = (stats: Stats, view: ViewOptions) =>
   html`<div class="toolbar">
     ${filters(view)}
     <input
@@ -136,5 +136,5 @@ export const toolbar = (all: Todo[], view: ViewOptions) =>
           </option>`,
       )}
     </select>
-    ${bulkButtons(all)}
+    ${bulkButtons(stats)}
   </div>`;

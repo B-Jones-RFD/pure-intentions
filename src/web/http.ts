@@ -1,3 +1,4 @@
+import { Either } from "@b-jones-rfd/func-help";
 import type { AppError } from "../domain/errors.js";
 import { defaultView, parseView, type ViewOptions } from "../domain/view.js";
 
@@ -20,3 +21,13 @@ export const localToday = (): string => {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 };
+
+/**
+ * Either#bind for a step that returns a promise, such as `execute`. Either#bind and Either.do
+ * can't wait for a promise, so routes chain an async step with this and `await`. A Left skips
+ * `f` and resolves to itself.
+ */
+export const bindAsync = <L, A, B>(
+  either: Either<L, A>,
+  f: (a: A) => Promise<Either<L, B>>,
+): Promise<Either<L, B>> => either.fold((l) => Promise.resolve(Either.left<L, B>(l)), f);

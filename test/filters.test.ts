@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vites
 import { makeExecute } from "../src/app/execute.js";
 import type { UseCase } from "../src/app/ports.js";
 import { listTodos } from "../src/app/todos.js";
-import { makeRepo } from "../src/data/repo.js";
+import { makeSqliteRepo } from "../src/data/sqlite-repo.js";
 import { migrate } from "../src/data/schema.js";
 import type { Todo } from "../src/domain/todo.js";
 import { defaultView } from "../src/domain/view.js";
 import { createApp } from "../src/web/app.js";
+import { withoutStats } from "./html.js";
 import { makeCollectingLogger } from "./logger.js";
 
 let db: DatabaseSync;
@@ -18,7 +19,7 @@ beforeEach(() => {
   db = new DatabaseSync(":memory:");
   migrate(db);
   app = createApp(
-    makeExecute({ repo: makeRepo(db), log: makeCollectingLogger().log }),
+    makeExecute({ repo: makeSqliteRepo(db), log: makeCollectingLogger().log }),
     () => "2026-12-02",
   );
 });
@@ -136,7 +137,7 @@ describe("changes keep the view", () => {
     const res = await toggle(1, "/?show=active");
     expect(res.status).toBe(200);
     expect(res.headers.get("HX-Trigger")).toBe("todos-changed");
-    expect(await res.text()).toBe("");
+    expect(withoutStats(await res.text())).toBe(""); // only the stats, out-of-band
   });
 
   it("toggling an item that still fits returns the item", async () => {
@@ -173,9 +174,9 @@ describe("changes keep the view", () => {
     expect(await res.text()).toContain('id="todo-1"');
   });
 
-  it("deleting still returns an empty body", async () => {
+  it("deleting still returns no item, only the stats out-of-band", async () => {
     await seed();
-    expect(await (await remove(1, "/?show=active")).text()).toBe("");
+    expect(withoutStats(await (await remove(1, "/?show=active")).text())).toBe("");
   });
 });
 

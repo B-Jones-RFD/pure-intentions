@@ -50,3 +50,7 @@ coverage/
 
 # feature briefs (repo is public)
 .briefs/
+
+# local JSON store (TODO_JSON defaults to ./todos.json) and its temp file
+todos.json
+todos.json.tmp
