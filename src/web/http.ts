@@ -1,4 +1,15 @@
 import type { AppError } from "../domain/errors.js";
+import { defaultView, parseView, type ViewOptions } from "../domain/view.js";
+
+/**
+ * The view the browser is showing, read from the query string of the HX-Current-URL header
+ * that htmx sends with every request. Write routes use it to keep the filter after a change.
+ * No header, or one that isn't a URL, means the default view.
+ */
+export const viewFromCurrentUrl = (header: string | undefined): ViewOptions =>
+  header !== undefined && URL.canParse(header)
+    ? parseView(Object.fromEntries(new URL(header).searchParams))
+    : defaultView;
 
 export const statusFor = (e: AppError) =>
   e.kind === "invalid" ? 422 : e.kind === "notFound" ? 404 : 500;

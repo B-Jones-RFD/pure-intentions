@@ -101,7 +101,7 @@ describe("DELETE /todos/:id", () => {
 
 const bulk = (action: "complete-all" | "clear-completed") =>
   app.request(`/todos/${action}`, { method: "POST" });
-const toolbarHtml = async () => (await app.request("/toolbar")).text();
+const toolbarHtml = async () => (await app.request("/toolbar/bulk")).text();
 /** The opening tag of the button whose hx-post is `action`. */
 const buttonTag = (page: string, action: string) =>
   page.match(new RegExp(`<button[^>]*hx-post="/todos/${action}"[^>]*>`))?.[0] ?? "";
@@ -157,10 +157,12 @@ describe("POST /todos/complete-all", () => {
     expect(await res.text()).toContain('class="todo done"');
   });
 
-  it("returns 200 with an empty body for an empty list (AC-4)", async () => {
+  it("returns 200 with only the empty-state item for an empty list (AC-4)", async () => {
     const res = await bulk("complete-all");
     expect(res.status).toBe(200);
-    expect((await res.text()).trim()).toBe("");
+    const body = await res.text();
+    expect(body).not.toContain('class="todo');
+    expect(body).toContain('class="empty"');
   });
 });
 

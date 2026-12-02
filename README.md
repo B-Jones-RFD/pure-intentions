@@ -125,12 +125,23 @@ Use cases need a `Repo` but must not build one. Each is a `Reader<Env, …>` bui
 ```ts
 type UseCase<A> = Reader<Env, IO<Either<AppError, A>>>;
 
-const listTodos: UseCase<Todo[]> = Reader.asks(({ repo }: Env) =>
-  repo.list().map((todos) => Either.right<Todo[], AppError>(todos)),
-);
+const getTodo = (id: number): UseCase<Todo> =>
+  Reader.asks(({ repo }: Env) =>
+    repo.get(id).map((t) => Either.fromNullable(t, () => notFound(id))),
+  );
 ```
 
 `Repo` is an interface in `app/ports.ts`, so a test can pass in a fake repo instead of SQLite.
+
+`listTodos` also reads the view (filter, sort, search) from its environment. `Reader.local` narrows the environment for one request, so the result is still a plain `UseCase`:
+
+```ts
+const listViewed: Reader<Env & { view: ViewOptions }, IO<Either<AppError, Todo[]>>> =
+  Reader.asks(({ repo, view }) => repo.list().map((ts) => Either.right(applyView(ts, view))));
+
+const listTodos = (view: ViewOptions): UseCase<Todo[]> =>
+  listViewed.local((env: Env) => ({ ...env, view }));
+```
 
 ### `Except` and `execute`: where effects run
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { makeExecute } from "../src/app/execute.js";
 import { clearCompleted, completeAll, listTodos } from "../src/app/todos.js";
 import type { Todo } from "../src/domain/todo.js";
+import { defaultView } from "../src/domain/view.js";
 import { expectLeft, expectRight } from "./either.js";
 import { makeFakeRepo, makeTodo } from "./fake-repo.js";
 
@@ -17,7 +18,10 @@ const seed: Todo[] = [
 const setup = (rows: readonly Todo[] = seed) => {
   const fake = makeFakeRepo(rows);
   const execute = makeExecute({ repo: fake.repo });
-  return { fake, execute, list: () => expectRight(execute(listTodos)) };
+  // Back in id order: these tests check what is stored, not the default (newest-first) sort.
+  const list = () =>
+    expectRight(execute(listTodos(defaultView))).sort((a, b) => a.id - b.id);
+  return { fake, execute, list };
 };
 
 describe("completeAll", () => {

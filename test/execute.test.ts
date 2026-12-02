@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { makeExecute } from "../src/app/execute.js";
 import { addTodo, listTodos, toggleTodo } from "../src/app/todos.js";
 import type { AppError } from "../src/domain/errors.js";
+import { defaultView } from "../src/domain/view.js";
 import { expectLeft, expectRight } from "./either.js";
 import { makeFakeRepo, makePatch } from "./fake-repo.js";
 
@@ -20,7 +21,7 @@ describe("execute", () => {
 
     let result: Either<AppError, unknown> | undefined;
     expect(() => {
-      result = execute(listTodos);
+      result = execute(listTodos(defaultView));
     }).not.toThrow();
 
     expect(result?.isLeft()).toBe(true);
@@ -47,7 +48,7 @@ describe("execute", () => {
   it("returns Right on success, and the next call after a failure succeeds", () => {
     const { fake, execute } = setup();
     fake.failNext(new Error("once"));
-    expect(execute(listTodos).isLeft()).toBe(true);
+    expect(execute(listTodos(defaultView)).isLeft()).toBe(true);
     expect(expectRight(execute(addTodo(makePatch("after")))).title).toBe("after");
   });
 });

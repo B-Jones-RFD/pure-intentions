@@ -2,11 +2,34 @@
 import { Either, IO, Reader } from "@b-jones-rfd/func-help";
 import { type AppError, notFound } from "../domain/errors.js";
 import type { Todo, TodoPatch } from "../domain/todo.js";
+import { applyView, type ViewOptions } from "../domain/view.js";
 import type { Env, UseCase } from "./ports.js";
 
-export const listTodos: UseCase<Todo[]> = Reader.asks(({ repo }: Env) =>
-  repo.list().map((todos) => Either.right<Todo[], AppError>(todos)),
+/** The list, read under an environment that also carries the view for this request. */
+type ViewEnv = Env & { view: ViewOptions };
+
+const listViewed: Reader<ViewEnv, IO<Either<AppError, Todo[]>>> = Reader.asks(
+  ({ repo, view }: ViewEnv) =>
+    repo.list().map((todos) => Either.right<Todo[], AppError>(applyView(todos, view))),
 );
+
+/**
+ * The todos that `view` shows, in its order. `local` narrows the environment for one request:
+ * it turns the Reader<ViewEnv, …> above into a Reader<Env, …>, so this is still a UseCase and
+ * `execute` doesn't change.
+ *
+ * The plain-argument version, which the brief asked to compare, reads like this:
+ *
+ *   export const listTodos = (view: ViewOptions): UseCase<Todo[]> =>
+ *     Reader.asks(({ repo }: Env) =>
+ *       repo.list().map((todos) => Either.right<Todo[], AppError>(applyView(todos, view))));
+ *
+ * It is shorter and needs no ViewEnv. `local` is kept because it separates *what the use case
+ * reads* (repo and view, both from the environment) from *where the view comes from* (this one
+ * request), which pays off once more than one use case reads the same per-request value.
+ */
+export const listTodos = (view: ViewOptions): UseCase<Todo[]> =>
+  listViewed.local((env: Env) => ({ ...env, view }));
 
 export const getTodo = (id: number): UseCase<Todo> =>
   Reader.asks(({ repo }: Env) =>

@@ -411,6 +411,11 @@ input[type="checkbox"] {
   color: var(--muted);
 }
 
+/* The list always ends with its .empty item; it shows only once nothing else is left. */
+.todo-list > .empty:not(:only-child) {
+  display: none;
+}
+
 /* ---------- Footer ---------- */
 
 .app-footer {

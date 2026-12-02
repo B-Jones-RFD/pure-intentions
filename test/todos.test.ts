@@ -9,6 +9,7 @@ import {
   toggleTodo,
 } from "../src/app/todos.js";
 import type { Todo } from "../src/domain/todo.js";
+import { defaultView } from "../src/domain/view.js";
 import { expectLeft, expectRight } from "./either.js";
 import { makeFakeRepo, makePatch, makeTodo } from "./fake-repo.js";
 
@@ -19,18 +20,27 @@ const seed: Todo[] = [
 
 const setup = () => {
   const { repo } = makeFakeRepo(seed);
-  return { repo, list: () => expectRight(listTodos.run({ repo }).run()) };
+  // Back in id order: these tests check what is stored, not the default (newest-first) sort.
+  const list = () =>
+    expectRight(listTodos(defaultView).run({ repo }).run()).sort((a, b) => a.id - b.id);
+  return { repo, list };
 };
 
 describe("listTodos", () => {
-  it("returns the stored todos in id order", () => {
-    const { list } = setup();
-    expect(list()).toEqual(seed);
+  it("returns every stored todo, newest first, with the default view", () => {
+    const { repo } = makeFakeRepo(seed);
+    expect(expectRight(listTodos(defaultView).run({ repo }).run())).toEqual([...seed].reverse());
+  });
+
+  it("applies the view it is given", () => {
+    const { repo } = makeFakeRepo(seed);
+    const view = { ...defaultView, show: "done" as const };
+    expect(expectRight(listTodos(view).run({ repo }).run())).toEqual([seed[1]]);
   });
 
   it("returns Right([]) for an empty repo", () => {
     const { repo } = makeFakeRepo();
-    expect(expectRight(listTodos.run({ repo }).run())).toEqual([]);
+    expect(expectRight(listTodos(defaultView).run({ repo }).run())).toEqual([]);
   });
 });
 

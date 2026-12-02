@@ -1,6 +1,7 @@
 import { html } from "hono/html";
 import type { Todo } from "../../domain/todo.js";
-import { todoItem } from "./todo.js";
+import type { ViewOptions } from "../../domain/view.js";
+import { todoList } from "./list.js";
 import { toolbar } from "./toolbar.js";
 
 // htmx 2 doesn't swap 4xx/5xx by default; this lets our error fragments render.
@@ -13,8 +14,11 @@ const htmxConfig = JSON.stringify({
   ],
 });
 
+/** What the full page shows: every todo (for the bulk buttons) and the ones in view. */
+export type PageData = { all: Todo[]; visible: Todo[]; view: ViewOptions; today: string };
+
 /** Styles: public/styles/base.css (layout, components) + theme-card.css (tokens). */
-export const page = (todos: Todo[], today: string) =>
+export const page = ({ all, visible, view, today }: PageData) =>
   html`<!doctype html>
     <html lang="en">
       <head>
@@ -37,7 +41,7 @@ export const page = (todos: Todo[], today: string) =>
               class="add-form"
               hx-post="/todos"
               hx-target="#todo-list"
-              hx-swap="beforeend"
+              hx-swap="innerHTML"
               hx-on::after-request="if (event.detail.xhr.status === 200) this.reset()"
             >
               <label class="visually-hidden" for="new-title">Title</label>
@@ -60,10 +64,10 @@ export const page = (todos: Todo[], today: string) =>
             <div id="form-error" class="form-errors"></div>
           </div>
 
-          ${toolbar(todos)}
+          ${toolbar(all, view)}
 
           <ul id="todo-list" class="todo-list">
-            ${todos.map((t) => todoItem(t, today))}
+            ${todoList(visible, view, today)}
           </ul>
         </main>
       </body>

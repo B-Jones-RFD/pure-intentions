@@ -9,10 +9,11 @@ import {
   removeTodo,
   toggleTodo,
 } from "../src/app/todos.js";
+import { defaultView } from "../src/domain/view.js";
 import { makeFakeRepo, makePatch, makeTodo } from "./fake-repo.js";
 
 const cases: [string, () => UseCase<unknown>][] = [
-  ["listTodos", () => listTodos],
+  ["listTodos", () => listTodos(defaultView)],
   ["getTodo", () => getTodo(1)],
   ["addTodo", () => addTodo(makePatch("Lazy"))],
   ["editTodo", () => editTodo(1, makePatch("Edited"))],
@@ -33,7 +34,7 @@ describe("use cases are lazy", () => {
 
   it("runs the effect again each time the same IO is run", () => {
     const fake = makeFakeRepo();
-    const io = listTodos.run({ repo: fake.repo });
+    const io = listTodos(defaultView).run({ repo: fake.repo });
     io.run();
     io.run();
     expect(fake.effects).toBe(2);
