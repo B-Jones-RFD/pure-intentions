@@ -98,14 +98,13 @@ export const makeSqliteRepo = (db: DatabaseSync): Repo => {
 
   /**
    * BEGIN, run `work` under attempt(), then COMMIT or ROLLBACK and hand the Except back with
-   * AsyncIO.fromExcept. The IO version had to rethrow from inside `map` (0.6.4 has no
-   * IO.fromExcept); AsyncIO has one, so no throw is needed here.
+   * AsyncIO.fromExcept, so a failure comes out as a rejection with no throw here.
    */
   const inTransaction = <A>(work: AsyncIO<A>): AsyncIO<A> =>
     exec("BEGIN")
       .bind(() => work.attempt())
       .bind((result) =>
-        exec(result.fold(() => "ROLLBACK", () => "COMMIT")).map(() => result),
+        exec(result.fold(() => "ROLLBACK", () => "COMMIT")).as(result),
       )
       .bind((result) => AsyncIO.fromExcept(result));
 

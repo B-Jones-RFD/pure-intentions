@@ -1,6 +1,7 @@
-import { Either } from "@b-jones-rfd/func-help";
+import { AsyncIO, type Either } from "@b-jones-rfd/func-help";
 import type { AppError } from "../domain/errors.js";
 import { defaultView, parseView, type ViewOptions } from "../domain/view.js";
+import { EitherT } from "../fp/either-t.js";
 
 /**
  * The view the browser is showing, read from the query string of the HX-Current-URL header
@@ -23,11 +24,9 @@ export const localToday = (): string => {
 };
 
 /**
- * Either#bind for a step that returns a promise, such as `execute`. Either#bind and Either.do
- * can't wait for a promise, so routes chain an async step with this and `await`. A Left skips
- * `f` and resolves to itself.
+ * A call to `execute` as an EitherT, so a route can chain it with `bind`. It takes a function,
+ * not a promise, so nothing starts until the route runs the finished chain, once.
  */
-export const bindAsync = <L, A, B>(
-  either: Either<L, A>,
-  f: (a: A) => Promise<Either<L, B>>,
-): Promise<Either<L, B>> => either.fold((l) => Promise.resolve(Either.left<L, B>(l)), f);
+export const fromExecute = <A>(
+  call: () => Promise<Either<AppError, A>>,
+): EitherT<AppError, A> => EitherT.from(AsyncIO.from(call));

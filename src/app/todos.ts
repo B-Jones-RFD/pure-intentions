@@ -16,14 +16,14 @@ const recorded = <A>(value: A, change: Change): Recorded<A> => ({ value, change 
 
 /** The same, as a Right. */
 const recordedRight = <A>(value: A, change: Change) =>
-  Either.right<Recorded<A>, AppError>(recorded(value, change));
+  Either.right<AppError, Recorded<A>>(recorded(value, change));
 
 /** The list, read under an environment that also carries the view for this request. */
 type ViewEnv = Env & { view: ViewOptions };
 
 const listViewed: Reader<ViewEnv, AsyncIO<Either<AppError, Todo[]>>> = Reader.asks(
   ({ repo, view }: ViewEnv) =>
-    repo.list().map((todos) => Either.right<Todo[], AppError>(applyView(todos, view))),
+    repo.list().map((todos) => Either.right<AppError, Todo[]>(applyView(todos, view))),
 );
 
 /**
@@ -35,7 +35,7 @@ const listViewed: Reader<ViewEnv, AsyncIO<Either<AppError, Todo[]>>> = Reader.as
  *
  *   export const listTodos = (view: ViewOptions): UseCase<Todo[]> =>
  *     Reader.asks(({ repo }: Env) =>
- *       repo.list().map((todos) => Either.right<Todo[], AppError>(applyView(todos, view))));
+ *       repo.list().map((todos) => Either.right<AppError, Todo[]>(applyView(todos, view))));
  *
  * It is shorter and needs no ViewEnv. `local` is kept because it separates *what the use case
  * reads* (repo and view, both from the environment) from *where the view comes from* (this one
@@ -52,7 +52,7 @@ export const getTodo = (id: number): UseCase<Todo> =>
 /** The stats panel on its own: what /toolbar/bulk needs. */
 export const getStats = (today: string): UseCase<Stats> =>
   Reader.asks(({ repo }: Env) =>
-    repo.stats(today).map((stats) => Either.right<Stats, AppError>(stats)),
+    repo.stats(today).map((stats) => Either.right<AppError, Stats>(stats)),
   );
 
 /**
@@ -66,7 +66,7 @@ export const pageData = (
 ): UseCase<{ todos: Todo[]; stats: Stats }> =>
   Reader.asks(({ repo }: Env) =>
     AsyncIO.concurrently([repo.list(), repo.stats(today)]).map(([todos, stats]) =>
-      Either.right<{ todos: Todo[]; stats: Stats }, AppError>({
+      Either.right<AppError, { todos: Todo[]; stats: Stats }>({
         todos: applyView(todos, view),
         stats,
       }),

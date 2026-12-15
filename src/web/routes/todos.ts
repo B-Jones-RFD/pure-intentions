@@ -1,12 +1,12 @@
 /**
- * Each route is parse → execute → one positional `fold(onLeft, onRight)`. `execute` returns a
- * promise, so a route awaits it, and chains a second step with `bindAsync` (http.ts).
+ * Each route is parse → execute → one positional `fold(onLeft, onRight)`. A route with more
+ * than one of those steps chains them as an EitherT, wrapping each `execute` call with
+ * `fromExecute` (http.ts), and runs the chain once, at the end.
  * GET / reads the view from its own query string; every other route reads the view the
  * browser is showing from HX-Current-URL, so a change keeps the current filter.
  * Every successful change also sends the stats panel out-of-band. Writes run with
  * `execute.recorded`, so each one can be undone.
  */
-import type { Either } from "@b-jones-rfd/func-help";
 import { type Context, Hono } from "hono";
 import { html } from "hono/html";
 import { redoChange, type Travel, undoChange } from "../../app/history.js";
@@ -28,9 +28,10 @@ import {
 } from "../../app/todos.js";
 import { available } from "../../domain/history.js";
 import { parseId, parsePatch } from "../../domain/parse.js";
+import { EitherT } from "../../fp/either-t.js";
 import type { AppEnv } from "../app.js";
 import { matches, parseView } from "../../domain/view.js";
-import { bindAsync, statusFor, viewFromCurrentUrl } from "../http.js";
+import { fromExecute, statusFor, viewFromCurrentUrl } from "../http.js";
 import { errorView } from "../views/errors.js";
 import { historyButtons } from "../views/history.js";
 import { page } from "../views/layout.js";
@@ -57,6 +58,9 @@ const wantsFragment = (c: Context<AppEnv>) =>
 const vary = { Vary: "HX-Request" } as const;
 
 const currentView = (c: Context<AppEnv>) => viewFromCurrentUrl(c.req.header("HX-Current-URL"));
+
+/** The id from the path. Its Left is widened to AppError, so `bind` can follow with `execute`. */
+const idFrom = (raw: string) => EitherT.fromEither<AppError, number>(parseId(raw));
 
 /**
  * `today` reads the clock (YYYY-MM-DD); routes pass its value down so views stay pure.
@@ -104,20 +108,23 @@ export const todoRoutes = (today: () => string) => {
     const body = await c.req.parseBody();
     const view = currentView(c);
     const now = today();
-    const added = await bindAsync(parsePatch(body), (patch) => execute.recorded(addTodo(patch)));
-    return (await bindAsync(added, () => execute(pageData(view, now)))).fold(
-      (err) =>
-        c.html(errorView(err), statusFor(err), {
-          "HX-Retarget": "#form-error",
-          "HX-Reswap": "innerHTML",
-        }),
-      ({ todos, stats }) =>
-        c.html(
-          html`${todoList(todos, view, now)}${clearFormError}${statsPanel(stats, true)}`,
-          200,
-          changed,
-        ),
-    );
+    return EitherT.fromEither(parsePatch(body))
+      .bind((patch) => fromExecute(() => execute.recorded(addTodo(patch))))
+      .bind(() => fromExecute(() => execute(pageData(view, now))))
+      .fold(
+        (err) =>
+          c.html(errorView(err), statusFor(err), {
+            "HX-Retarget": "#form-error",
+            "HX-Reswap": "innerHTML",
+          }),
+        ({ todos, stats }) =>
+          c.html(
+            html`${todoList(todos, view, now)}${clearFormError}${statsPanel(stats, true)}`,
+            200,
+            changed,
+          ),
+      )
+      .run();
   });
 
   /**
@@ -127,33 +134,39 @@ export const todoRoutes = (today: () => string) => {
   routes.patch("/todos/:id/toggle", async (c) => {
     const { execute } = c.var;
     const view = currentView(c);
-    const result = await bindAsync(parseId(c.req.param("id")), (id) =>
-      execute.recorded(withStats(toggleTodo(id), today())),
-    );
-    return result.fold(
-      (err) => c.html(errorView(err), statusFor(err)),
-      ([todo, stats]) =>
-        c.html(
-          html`${matches(todo, view) ? item(todo) : ""}${statsPanel(stats, true)}`,
-          200,
-          changed,
-        ),
-    );
+    return idFrom(c.req.param("id"))
+      .bind((id) => fromExecute(() => execute.recorded(withStats(toggleTodo(id), today()))))
+      .fold(
+        (err) => c.html(errorView(err), statusFor(err)),
+        ([todo, stats]) =>
+          c.html(
+            html`${matches(todo, view) ? item(todo) : ""}${statsPanel(stats, true)}`,
+            200,
+            changed,
+          ),
+      )
+      .run();
   });
 
   /** Read-only item: what Cancel swaps back in. Saves nothing. */
   routes.get("/todos/:id", async (c) =>
-    (await bindAsync(parseId(c.req.param("id")), (id) => c.var.execute(getTodo(id)))).fold(
-      (err) => c.html(errorView(err), statusFor(err)),
-      (todo) => c.html(item(todo)),
-    ),
+    idFrom(c.req.param("id"))
+      .bind((id) => fromExecute(() => c.var.execute(getTodo(id))))
+      .fold(
+        (err) => c.html(errorView(err), statusFor(err)),
+        (todo) => c.html(item(todo)),
+      )
+      .run(),
   );
 
   routes.get("/todos/:id/edit", async (c) =>
-    (await bindAsync(parseId(c.req.param("id")), (id) => c.var.execute(getTodo(id)))).fold(
-      (err) => c.html(errorView(err), statusFor(err)),
-      (todo) => c.html(editItem(todo.id, editValuesOf(todo))),
-    ),
+    idFrom(c.req.param("id"))
+      .bind((id) => fromExecute(() => c.var.execute(getTodo(id))))
+      .fold(
+        (err) => c.html(errorView(err), statusFor(err)),
+        (todo) => c.html(editItem(todo.id, editValuesOf(todo))),
+      )
+      .run(),
   );
 
   /**
@@ -166,31 +179,33 @@ export const todoRoutes = (today: () => string) => {
     return parseId(c.req.param("id")).fold(
       async (err) => c.html(errorView(err), statusFor(err)),
       async (id) =>
-        (
-          await bindAsync(parsePatch(body), (patch) =>
-            execute.recorded(withStats(editTodo(id, patch), today())),
+        EitherT.fromEither(parsePatch(body))
+          .bind((patch) =>
+            fromExecute(() => execute.recorded(withStats(editTodo(id, patch), today()))),
           )
-        ).fold(
-          (err) =>
-            err.kind === "invalid"
-              ? c.html(editItem(id, editValuesFrom(body), err.issues), 422)
-              : c.html(errorView(err), statusFor(err)),
-          ([todo, stats]) =>
-            c.html(html`${item(todo)}${statsPanel(stats, true)}`, 200, changed),
-        ),
+          .fold(
+            (err) =>
+              err.kind === "invalid"
+                ? c.html(editItem(id, editValuesFrom(body), err.issues), 422)
+                : c.html(errorView(err), statusFor(err)),
+            ([todo, stats]) =>
+              c.html(html`${item(todo)}${statsPanel(stats, true)}`, 200, changed),
+          )
+          .run(),
     );
   });
 
   /** Only the stats, out-of-band: the empty rest + the outerHTML swap removes the <li>. */
   routes.delete("/todos/:id", async (c) =>
-    (
-      await bindAsync(parseId(c.req.param("id")), (id) =>
-        c.var.execute.recorded(withStats(removeTodo(id), today())),
+    idFrom(c.req.param("id"))
+      .bind((id) =>
+        fromExecute(() => c.var.execute.recorded(withStats(removeTodo(id), today()))),
       )
-    ).fold(
-      (err) => c.html(errorView(err), statusFor(err)),
-      ([, stats]) => c.html(statsPanel(stats, true), 200, changed),
-    ),
+      .fold(
+        (err) => c.html(errorView(err), statusFor(err)),
+        ([, stats]) => c.html(statsPanel(stats, true), 200, changed),
+      )
+      .run(),
   );
 
   /** Re-fetched by the bulk buttons themselves whenever a route sends HX-Trigger: todos-changed. */
@@ -211,29 +226,32 @@ export const todoRoutes = (today: () => string) => {
    * and re-render it into #todo-list, with the stats out-of-band. A failure goes to
    * #form-error instead, so the list stays as it was.
    */
-  const changeAll = (path: string, run: (c: Context<AppEnv>) => Promise<Either<AppError, unknown>>) =>
+  const changeAll = (path: string, run: (c: Context<AppEnv>) => EitherT<AppError, unknown>) =>
     routes.post(path, async (c) => {
       const view = currentView(c);
       const now = today();
-      return (await bindAsync(await run(c), () => c.var.execute(pageData(view, now)))).fold(
-        (err) =>
-          c.html(errorView(err), statusFor(err), {
-            "HX-Retarget": "#form-error",
-            "HX-Reswap": "innerHTML",
-          }),
-        ({ todos, stats }) =>
-          c.html(
-            html`${todoList(todos, view, now)}${clearFormError}${statsPanel(stats, true)}`,
-            200,
-            changed,
-          ),
-      );
+      return run(c)
+        .bind(() => fromExecute(() => c.var.execute(pageData(view, now))))
+        .fold(
+          (err) =>
+            c.html(errorView(err), statusFor(err), {
+              "HX-Retarget": "#form-error",
+              "HX-Reswap": "innerHTML",
+            }),
+          ({ todos, stats }) =>
+            c.html(
+              html`${todoList(todos, view, now)}${clearFormError}${statsPanel(stats, true)}`,
+              200,
+              changed,
+            ),
+        )
+        .run();
     });
 
   const bulk = (path: string, action: Command<unknown>) =>
-    changeAll(path, (c) => c.var.execute.recorded(action));
+    changeAll(path, (c) => fromExecute(() => c.var.execute.recorded(action)));
   const travel = (path: string, step: Travel) =>
-    changeAll(path, (c) => c.var.execute.travel(step));
+    changeAll(path, (c) => fromExecute(() => c.var.execute.travel(step)));
 
   bulk("/todos/complete-all", completeAll);
   bulk("/todos/clear-completed", clearCompleted);

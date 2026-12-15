@@ -1,20 +1,19 @@
 /**
  * Where history meets storage. `apply` writes a Change to the repo; `undoChange` and
  * `redoChange` pop the history (pure State, domain/history.ts) and apply what it gives back,
- * as one StateT over AsyncIO. execute runs them against the one History it holds.
+ * as one StateT over EitherT. execute runs them against the one History it holds.
  */
 import {
   AsyncIO,
   Either,
-  Except,
-  type Monad,
   Reader,
   type State,
-  StateT,
 } from "@b-jones-rfd/func-help";
 import { type AppError, notFound } from "../domain/errors.js";
 import { type Change, type History, redo, undo } from "../domain/history.js";
 import type { Todo } from "../domain/todo.js";
+import { EitherT } from "../fp/either-t.js";
+import { over, type StateT } from "../fp/state-t.js";
 import type { Env, Repo, UseCase } from "./ports.js";
 
 /**
@@ -30,7 +29,7 @@ class Rollback extends Error {
 const found =
   (id: number) =>
   (t: Todo | undefined): AsyncIO<Todo[]> =>
-    t ? AsyncIO.of([t]) : AsyncIO.fromExcept(Except.failed(new Rollback(notFound(id))));
+    t ? AsyncIO.of([t]) : AsyncIO.failed(new Rollback(notFound(id)));
 
 /** One change against the repo. Rejects with Rollback if a row it needs isn't there. */
 const write = (repo: Repo, c: Change): AsyncIO<Todo[]> => {
@@ -59,41 +58,36 @@ export const apply = (change: Change): UseCase<Todo[]> =>
           (e) =>
             e instanceof Rollback
               ? AsyncIO.of(Either.left<AppError, Todo[]>(e.appError))
-              : AsyncIO.fromExcept(Except.failed<Either<AppError, Todo[]>>(e)), // execute's db error
-          (todos) => AsyncIO.of(Either.right<Todo[], AppError>(todos)),
+              : AsyncIO.failed<Either<AppError, Todo[]>>(e), // execute's db error
+          (todos) => AsyncIO.of(Either.right<AppError, Todo[]>(todos)),
         ),
       ),
   );
 
-/** AsyncIO's `of`, typed as the `Mof` every StateT call takes. */
-const ofAsync = <T>(value: T): Monad<T> => AsyncIO.of(value);
+/** StateT over EitherT: steps that share the History, do IO, and can end early with a Left. */
+const H = over<History, AppError>(EitherT);
 
 /**
- * Undo or redo: a StateT over AsyncIO, read from the Env. Its value is the Change it applied,
- * or undefined when there was nothing to move. Run it with `execute.travel`.
+ * Undo or redo, read from the Env. Its value is the Change it applied, or undefined when there
+ * was nothing to move. Run it with `execute.travel`.
  */
-export type Travel = Reader<Env, StateT<History, Either<AppError, Change | undefined>>>;
+export type Travel = Reader<Env, StateT<"EitherT", History, Change | undefined, AppError>>;
 
 /**
- * Gets the history, works out the move with the pure State, applies the change, and only then
- * puts the new history. A Left from `apply` skips the put, and a rejection never reaches it,
- * so a failed undo leaves the history as it was.
+ * Moves the history with the pure State, then applies the change. The move comes first, but a
+ * Left or a rejection from `apply` ends the chain and no new history comes out, so a failed
+ * undo leaves the history as it was. (Over AsyncIO a Left would only be a value, and the move
+ * would have to wait until after `apply`.)
  */
 const travel = (name: "undo" | "redo", move: State<History, Change | undefined>): Travel =>
   Reader.asks((env: Env) =>
-    StateT.do(function* () {
-      const before = yield* StateT.get<History>(ofAsync);
-      const [change, after] = move.run(before);
-      if (!change) return Either.right<Change | undefined, AppError>(undefined);
-      const applied = yield* StateT.lift<History, Either<AppError, Todo[]>>(
-        apply(change).run(env),
-        ofAsync,
-      );
-      if (applied.isLeft()) return applied.map((): Change | undefined => change);
-      yield* StateT.put(after, ofAsync);
+    H.do(function* () {
+      const change = yield* H.fromState(move);
+      if (!change) return undefined;
+      yield* H.lift(EitherT.from(apply(change).run(env)));
       env.log.info(`history.${name}`, { requestId: env.requestId, change: change.kind });
-      return Either.right<Change | undefined, AppError>(change);
-    }, ofAsync),
+      return change;
+    }),
   );
 
 export const undoChange: Travel = travel("undo", undo);

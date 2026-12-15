@@ -1,6 +1,6 @@
 /**
  * Unwrap an Either in a test, failing with the other side's contents if it is the wrong case.
- * Built on `fold` only; func-help 0.6.4 has no getOrThrow (see the brief's func-help feedback).
+ * Built on `fold` only; func-help has no getOrThrow.
  */
 import type { Either } from "@b-jones-rfd/func-help";
 import { inspect } from "node:util";

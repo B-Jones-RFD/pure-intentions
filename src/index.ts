@@ -1,5 +1,5 @@
 /**
- * Todo app: Node + Hono + HTMX + node:sqlite (or a JSON file), built on @b-jones-rfd/func-help 0.6.4.
+ * Todo app: Node + Hono + HTMX + node:sqlite (or a JSON file), built on @b-jones-rfd/func-help 1.0.
  *
  * Composition root, and the only module with side effects at import time.
  * Layers depend inward only: domain ← app ← data / web ← index.ts.

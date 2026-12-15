@@ -7,8 +7,9 @@ import { addTodo, getTodo, removeTodo, toggleTodo } from "../src/app/todos.js";
 import { makeSqliteRepo } from "../src/data/sqlite-repo.js";
 import { migrate } from "../src/data/schema.js";
 import { parsePatch } from "../src/domain/parse.js";
+import { EitherT } from "../src/fp/either-t.js";
 import { createApp } from "../src/web/app.js";
-import { bindAsync } from "../src/web/http.js";
+import { fromExecute } from "../src/web/http.js";
 import { expectLeft, expectRight } from "./either.js";
 import { makeFakeRepo, makePatch, makeTodo } from "./fake-repo.js";
 import { type CollectingLogger, makeCollectingLogger, testEnv } from "./logger.js";
@@ -67,7 +68,10 @@ describe("db error log lines (AC-3, execute)", () => {
 describe("nothing logs unless the AsyncIO runs (AC-5)", () => {
   it("a use case that fails validation logs nothing, because the AsyncIO never ran", async () => {
     const { fake, execute, lines } = fakeSetup();
-    const result = await bindAsync(parsePatch({ title: "   " }), (patch) => execute.recorded(addTodo(patch)));
+    const result = await EitherT.fromEither(parsePatch({ title: "   " }))
+      .bind((patch) => fromExecute(() => execute.recorded(addTodo(patch))))
+      .run()
+      .run();
     expect(expectLeft(result).kind).toBe("invalid");
     expect(fake.effects).toBe(0);
     expect(lines).toEqual([]);

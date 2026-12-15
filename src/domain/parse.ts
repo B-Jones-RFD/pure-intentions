@@ -1,6 +1,6 @@
 /**
  * Input parsing. Within one field, Either.do stops at the first failed check (they depend on
- * each other). Across fields, parsePatch uses validateAll so every bad field is reported at once.
+ * each other). Across fields, parsePatch uses Either.sequenceAll so every bad field is reported at once.
  */
 import { Either } from "@b-jones-rfd/func-help";
 import {
@@ -10,10 +10,9 @@ import {
   validation,
 } from "./errors.js";
 import { PRIORITIES, type Priority, type TodoPatch } from "./todo.js";
-import { validateAll } from "./validate.js";
 
 const check = (ok: boolean, err: Invalid): Either<Invalid, true> =>
-  ok ? Either.right<true, Invalid>(true) : Either.left<Invalid, true>(err);
+  ok ? Either.right<Invalid, true>(true) : Either.left<Invalid, true>(err);
 
 export const parseTitle = (raw: unknown): Either<Invalid, string> =>
   Either.do(function* () {
@@ -66,17 +65,17 @@ const isPriority = (raw: unknown): raw is Priority =>
 /** Missing or empty means "normal". */
 export const parsePriority = (raw: unknown): Either<Invalid, Priority> =>
   raw === undefined || raw === ""
-    ? Either.right<Priority, Invalid>("normal")
+    ? Either.right<Invalid, Priority>("normal")
     : check(
         isPriority(raw),
         validation("priority", "Priority must be low, normal or high"),
-      ).map(() => raw as Priority);
+      ).as(raw as Priority);
 
 /** Parses the add and edit forms, reporting every bad field at once (in form order). */
 export const parsePatch = (
   body: Record<string, unknown>,
 ): Either<AppError, TodoPatch> =>
-  validateAll([
+  Either.sequenceAll([
     parseTitle(body.title),
     parseDue(body.due),
     parsePriority(body.priority),
@@ -93,5 +92,5 @@ export const parseId = (raw: string): Either<Invalid, number> => {
   return check(
     POSITIVE_INT.test(raw) && Number.isSafeInteger(n),
     validation("id", `Bad id: ${raw}`),
-  ).map(() => n);
+  ).as(n);
 };

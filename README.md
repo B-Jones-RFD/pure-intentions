@@ -34,7 +34,7 @@ Imports point inward only: `domain ← app ← data / web ← index.ts`.
 ```
 src/
   domain/   todo.ts, errors.ts, parse.ts,     pure types and parsing, no I/O
-            validate.ts, view.ts, stats.ts,
+            view.ts, stats.ts,
             history.ts                        undo/redo history as pure State
   app/      ports.ts, todos.ts, execute.ts    use cases and the one place effects run
             history.ts                        applying a change; undo/redo as StateT
@@ -42,6 +42,7 @@ src/
             json-repo.ts                      JSON-file adapter implementing Repo
             gate.ts                           keeps one store's changes from interleaving
   web/      app.ts, http.ts, routes/, views/  Hono routes and htmx fragments
+  fp/       either-t.ts, state-t.ts           EitherT and StateT, for any layer to import
   index.ts                                    composition root: store → repo → execute → app → serve
 public/
   styles/   base.css, theme-card.css          served at /styles/* (run from the project root)
@@ -61,7 +62,10 @@ The app follows _functional core, imperative shell_. Each func-help type does on
 | `Reader<Env, A>`      | Injects the repo into use cases                                | `app/todos.ts`                            |
 | `Except<A>`           | Catches a rejected or thrown storage error at the edge         | `app/execute.ts`                          |
 | `State<S, A>`         | Moves changes between the undo and redo stacks, with no I/O    | `domain/history.ts`                       |
-| `StateT<S, A>`        | Pops the history and applies the change as one computation     | `app/history.ts`                          |
+| `EitherT<L, A>`       | Chains async steps that can each fail with a Left              | `fp/either-t.ts`, routes                  |
+| `StateT<N, S, A, E>`  | Pops the history and applies the change as one computation     | `fp/state-t.ts`, `app/history.ts`         |
+
+func-help 1.0 has no `EitherT` or `StateT`, so those two are the app's own, built on its types.
 
 ### `Either`: errors as data
 
@@ -85,12 +89,12 @@ All failures share one union, `AppError` (`invalid`, `notFound`, `db`), in `doma
   });
   ```
 
-  `check` builds the values with `Either.right` and `Either.left`. Note the order of the type arguments: `Either.right<R, L>` takes the right type first, and `Either.left<L, R>` takes the left type first.
+  `check` builds the values with `Either.right` and `Either.left`. Both take the Left type first, as `Either<L, R>` does: `Either.right<L, R>` and `Either.left<L, R>`.
 
-- **Every bad field at once with `validateAll`.** `Either.do` and `Either.sequence` stop at the first `Left`: right for dependent checks inside one field, wrong for a form of independent fields. `validateAll` in `domain/validate.ts` is `Either.sequence` that collects every `Left` instead, and `bimap` turns the result into one `invalid` error or a `TodoPatch` in one step:
+- **Every bad field at once with `Either.sequenceAll`.** `Either.do` and `Either.sequence` stop at the first `Left`: right for dependent checks inside one field, wrong for a form of independent fields. `Either.sequenceAll` collects every `Left` instead, and `bimap` turns the result into one `invalid` error or a `TodoPatch` in one step:
 
   ```ts
-  validateAll([
+  Either.sequenceAll([
     parseTitle(body.title),
     parseDue(body.due),
     parsePriority(body.priority),
@@ -106,19 +110,24 @@ All failures share one union, `AppError` (`invalid`, `notFound`, `db`), in `doma
   repo.toggle(id).map((t) => Either.fromNullable(t, () => notFound(id)));
   ```
 
-- **Combining steps with `bind`, `mapLeft` and `fold`.** Each route parses, runs a use case, logs database errors, then folds both cases into one HTTP response:
+- **One response with `fold`.** Each route ends by folding both cases into one HTTP response. A route with a single use case awaits `execute` and folds the `Either`; a route that chains steps uses `EitherT`, below.
 
-  ```ts
-  parsePatch(body)
-    .bind((patch) => execute(addTodo(patch)))
-    .mapLeft(logIfDb)
-    .fold(
-      (err) => c.html(errorView(err), statusFor(err)),
-      (todo) => c.html(item(todo)),
-    );
-  ```
+### `EitherT`: async steps that can fail
 
-  The toggle and delete routes use `Either.do` instead, so the parsed id and the use case read as two sequential lines.
+`Either#bind` can't wait for a promise, and `AsyncIO#bind` doesn't see the `Either` inside. `EitherT<L, A>` (`fp/either-t.ts`) wraps an `AsyncIO<Either<L, A>>` and sees through both, so a route is one chain in which the first `Left` skips the rest:
+
+```ts
+EitherT.fromEither(parsePatch(body))
+  .bind((patch) => fromExecute(() => execute.recorded(addTodo(patch))))
+  .bind(() => fromExecute(() => execute(pageData(view, now))))
+  .fold(
+    (err) => c.html(errorView(err), statusFor(err)),
+    ({ todos }) => c.html(todoList(todos, view, now)),
+  )
+  .run();
+```
+
+`fromExecute` (`web/http.ts`) takes a function, not a promise, so nothing starts until `run()`.
 
 ### `IO` and `AsyncIO`: queries as values
 
@@ -163,18 +172,19 @@ const listTodos = (view: ViewOptions): UseCase<Todo[]> =>
 `makeExecute(env)` in `app/execute.ts` returns the one function that runs anything. It supplies the environment, runs the AsyncIO, and turns a storage error into an `AppError`:
 
 ```ts
-(
-  await useCase
-    .run(env) // AsyncIO<Either<AppError, A>>
-    .attempt() // AsyncIO<Except<Either<AppError, A>>>
-    .run() // Promise<Except<Either<AppError, A>>>, never rejects
-)
-  .toEither() // Either<Error, Either<AppError, A>>
-  .mapLeft(dbError) // Either<AppError, Either<AppError, A>>
-  .bind((inner) => inner); // Either<AppError, A>
+Either.join(
+  (
+    await useCase
+      .run(env) // AsyncIO<Either<AppError, A>>
+      .attempt() // AsyncIO<Except<Either<AppError, A>>>
+      .run() // Promise<Except<Either<AppError, A>>>, never rejects
+  )
+    .toEither() // Either<Error, Either<AppError, A>>
+    .mapLeft(dbError), // Either<AppError, Either<AppError, A>>
+); // Either<AppError, A>
 ```
 
-`AsyncIO.attempt()` catches anything the query throws or rejects with, such as a constraint violation or an unreadable file, as a failed `Except`. `toEither().mapLeft(dbError)` converts it into the app's error type, and `bind` flattens the two layers of `Either`. Routes get `execute` from the request context, await it, and only ever see `Either<AppError, A>`. A route that chains a second step after `execute` uses `bindAsync` (`web/http.ts`), because `Either#bind` can't wait for a promise.
+`AsyncIO.attempt()` catches anything the query throws or rejects with, such as a constraint violation or an unreadable file, as a failed `Except`. `toEither().mapLeft(dbError)` converts it into the app's error type, and `Either.join` flattens the two layers of `Either`. Routes get `execute` from the request context, and only ever see `Either<AppError, A>`.
 
 ### `State` and `StateT`: undo and redo
 
@@ -190,19 +200,20 @@ export const undo: State<History, Change | undefined> = State.do(function* () {
 });
 ```
 
-Undo has to pop the history *and* write to storage, and the pop must not stick if the write fails. `app/history.ts` combines the two as a `StateT<History, …>` over `AsyncIO`. The new history is `put` only after the write succeeds:
+Undo has to pop the history *and* write to storage, and the pop must not stick if the write fails. `app/history.ts` combines the two as a `StateT` over `EitherT`. `over` (`fp/state-t.ts`) fixes the wrapped monad and the state type once, so every step and the final `run` are typed with no casts:
 
 ```ts
-StateT.do(function* () {
-  const before = yield* StateT.get<History>(ofAsync);
-  const [change, after] = move.run(before); // the pure State
-  if (!change) return Either.right(undefined);
-  const applied = yield* StateT.lift(apply(change).run(env), ofAsync);
-  if (applied.isLeft()) return applied.map(() => change);
-  yield* StateT.put(after, ofAsync);
-  return Either.right(change);
-}, ofAsync);
+const H = over<History, AppError>(EitherT);
+
+H.do(function* () {
+  const change = yield* H.fromState(move); // the pure State
+  if (!change) return undefined;
+  yield* H.lift(EitherT.from(apply(change).run(env))); // a Left ends it here: no new history
+  return change;
+});
 ```
+
+The move can come before the write because a failed write ends the chain, and then no new history comes out. Over plain `AsyncIO` a `Left` would only be a value, and the new history would have to be `put` after checking it.
 
 The history itself lives in one mutable cell that only `execute` holds. Each way of running a `State` has one caller there: `execute.recorded(command)` runs the write and then `record(change).exec(history)` (only the new state is wanted), `execute.travel(step)` runs the StateT with `run` (both the value and the new state), and `execute.history(available)` reads the buttons' state with `eval` (only the value). Writes and undo/redo take turns, so two quick Ctrl+Z presses undo two changes, not one twice. The history is in memory: it is lost on restart, and keeps the latest 50 changes.
 

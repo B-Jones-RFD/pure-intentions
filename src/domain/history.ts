@@ -70,9 +70,7 @@ export const undo: State<History, Change | undefined> = State.do(function* () {
 export const redo: State<History, Change | undefined> = State.get<History>().bind((h) => {
   const next = h.future.at(-1);
   return next
-    ? State.put<History>({ past: [...h.past, next], future: h.future.slice(0, -1) }).map(
-        () => next,
-      )
+    ? State.put<History>({ past: [...h.past, next], future: h.future.slice(0, -1) }).as(next)
     : State.of<History, Change | undefined>(undefined);
 });
 

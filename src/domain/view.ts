@@ -24,7 +24,7 @@ const oneOf =
   <A extends string>(field: string, allowed: readonly A[]) =>
   (raw: unknown): Either<Invalid, A> =>
     allowed.includes(raw as A)
-      ? Either.right<A, Invalid>(raw as A)
+      ? Either.right<Invalid, A>(raw as A)
       : Either.left<Invalid, A>(validation(field, `Unknown ${field}: ${String(raw)}`));
 
 export const parseShow = oneOf("show", SHOWS);

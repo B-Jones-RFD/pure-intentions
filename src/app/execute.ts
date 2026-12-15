@@ -7,7 +7,7 @@
  * Everything that changes it is a pure State (domain/history.ts) or the StateT built from one
  * (app/history.ts); execute only runs them and stores the result.
  */
-import type { AsyncIO, Either, State, StatePair } from "@b-jones-rfd/func-help";
+import { type AsyncIO, Either, type State } from "@b-jones-rfd/func-help";
 import { type AppError, dbError } from "../domain/errors.js";
 import { type Change, emptyHistory, type History, record } from "../domain/history.js";
 import type { Travel } from "./history.js";
@@ -31,7 +31,7 @@ export type ExecuteFor = (requestId: string) => Execute;
 export type HistoryCell = { current: History };
 
 /**
- * Runs `f` on a Left and returns the Either unchanged. func-help 0.6.4 has `tap` for the Right
+ * Runs `f` on a Left and returns the Either unchanged. func-help has `tap` for the Right
  * side only. The other ways to do this:
  *
  *   either.mapLeft((e) => { log(e); return e; })   // hides an effect in a function meant to
@@ -76,14 +76,15 @@ export const makeExecute = (
     /** Runs an effect to an Either, never rejecting, and logs a db error. */
     const settle = async <A>(io: AsyncIO<Either<AppError, A>>): Promise<Either<AppError, A>> =>
       tapLeft(
-        (
-          await io
-            .attempt() //         AsyncIO<Except<Either<AppError, A>>>
-            .run() //             Promise<Except<Either<AppError, A>>>, never rejects
-        )
-          .toEither() //          Either<Error, Either<AppError, A>>
-          .mapLeft(dbError) //    Either<AppError, Either<AppError, A>>
-          .bind((inner) => inner), // Either<AppError, A>
+        Either.join(
+          (
+            await io
+              .attempt() //       AsyncIO<Except<Either<AppError, A>>>
+              .run() //           Promise<Except<Either<AppError, A>>>, never rejects
+          )
+            .toEither() //        Either<Error, Either<AppError, A>>
+            .mapLeft(dbError), // Either<AppError, Either<AppError, A>>
+        ), //                     Either<AppError, A>
         (e) => {
           // The error goes to the log only; the browser gets the generic message.
           if (e.kind === "db") base.log.error("db.error", { requestId, error: e.error });
@@ -104,22 +105,17 @@ export const makeExecute = (
       );
 
     /**
-     * `run`: the value (what was applied) and the new history are both wanted. StateT.run
-     * returns the bare Monad interface, so it is cast back to the AsyncIO it wraps.
+     * `run`: the value (what was applied) and the new history are both wanted. They come out
+     * together in a Right; a Left has neither, so the history stays as it was.
      */
     const travel = (step: Travel): Promise<Either<AppError, Change | undefined>> =>
-      inTurn(async () => {
-        const run = step.local(withId).run(base).run(history.current) as AsyncIO<
-          StatePair<History, Either<AppError, Change | undefined>>
-        >;
-        return (
-          await settle(run.map(([result, after]) => result.map((change) => ({ change, after }))))
-        )
-          .tap(({ after }) => {
+      inTurn(async () =>
+        (await settle(step.local(withId).run(base).run(history.current).run()))
+          .tap(([, after]) => {
             history.current = after;
           })
-          .map(({ change }) => change);
-      });
+          .map(([change]) => change),
+      );
 
     /** `eval`: only the value is wanted; the history is left as it was. */
     const read = <A>(query: State<History, A>): A => query.eval(history.current);

@@ -3,4 +3,4 @@ onlyBuiltDependencies:
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
-  - '@b-jones-rfd/func-help@0.6.4'
+  - "@b-jones-rfd/func-help@1.0.1"
